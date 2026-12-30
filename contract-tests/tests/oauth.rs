@@ -368,6 +368,7 @@ async fn the_arguments_of_an_exchange_and_a_refresh_are_checked_before_anything_
         oauth.exchange("c", "https://a/cb", "short", None).await.map(drop),
         oauth.exchange("c", "https://a/cb", &format!("{}!", &verifier()), None).await.map(drop),
         oauth.refresh("", &[], None).await.map(drop),
+        oauth.revoke("").await,
     ];
 
     for result in results {
@@ -560,6 +561,28 @@ async fn tokens_stored_as_their_fields_are_rebuilt_and_refresh() {
     assert_eq!(stub.last().form()["refresh_token"], "r2");
 }
 
+#[tokio::test]
+async fn a_revoke_ignores_the_body_of_a_2xx_and_goes_to_the_announced_endpoint() {
+    let stub = Stub::start(200, "").await;
+    let config = OAuthConfig::new("app-1").base_url(stub.url.clone());
+    stub.oauth(config.clone()).revoke("r1").await.unwrap();
+    assert_eq!((stub.last().path.as_str(), stub.last().body.as_str()), ("/oauth/revoke", "token=r1&client_id=app-1"));
+
+    stub.answer(200, &[], &format!(r#"{{"issuer":"{0}","revocation_endpoint":"{0}/elsewhere"}}"#, stub.url));
+    let metadata = stub.oauth(config.clone()).discover().await.unwrap();
+
+    // Larger than any answer the helpers read, and not JSON.
+    stub.answer(200, &[], &"x".repeat(2 << 20));
+    stub.oauth(config.with_metadata(&metadata)).revoke("r1").await.unwrap();
+    assert_eq!(stub.last().path, "/elsewhere");
+
+    stub.answer(307, &[("Location", "/oauth/revoke")], "");
+    let sent = stub.count();
+    let error = stub.oauth(OAuthConfig::new("app-1")).revoke("r1").await.unwrap_err();
+    assert_eq!(error.oauth_error().map(|refusal| (refusal.code.as_str(), refusal.status)), Some((OAuthError::BAD_RESPONSE, 307)), "{error}");
+    assert_eq!(stub.count(), sent + 1, "the redirect was followed");
+}
+
 // The mock TradersPost API.
 
 fn base_url() -> Option<String> {
@@ -685,6 +708,49 @@ async fn the_refresh_token_rotates_and_an_old_one_revokes_the_chain() {
 }
 
 #[tokio::test]
+async fn revoking_a_refresh_token_ends_its_grant() {
+    let _guard = LOCK.lock().await;
+    let Some(base_url) = base_url() else { return };
+    let oauth = helpers(&base_url, OAuthConfig::new("contract-public"));
+
+    let set = oauth.refresh("contract-rot-rust-revoke.0", &[], None).await.unwrap();
+    let token = set.refresh_token.as_deref().unwrap();
+    assert_eq!(token, "contract-rot-rust-revoke.1");
+
+    // The second call is the one an app makes that got no answer to the first.
+    oauth.revoke(token).await.unwrap();
+    oauth.revoke(token).await.unwrap();
+
+    let results = [
+        ("a renewal after the revoke", oauth.refresh(token, &[], None).await.map(drop)),
+        ("a token of another client", oauth.revoke("contract-other-client").await),
+    ];
+
+    for (name, result) in results {
+        let error = result.unwrap_err();
+        let refusal = error.oauth_error().unwrap_or_else(|| panic!("{name}: {error}"));
+
+        assert_eq!((refusal.code.as_str(), refusal.status), ("invalid_grant", 400), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_confidential_app_revokes_with_its_secret() {
+    let _guard = LOCK.lock().await;
+    let Some(base_url) = base_url() else { return };
+
+    for method in [ClientAuthMethod::ClientSecretPost, ClientAuthMethod::ClientSecretBasic] {
+        let config = OAuthConfig::new("contract-confidential").client_auth(method);
+        helpers(&base_url, config.clone().client_secret("contract-secret")).revoke("contract-refresh").await.unwrap_or_else(|error| panic!("{method}: {error}"));
+
+        let error = helpers(&base_url, config.client_secret("wrong")).revoke("contract-refresh").await.unwrap_err();
+        let refusal = error.oauth_error().unwrap_or_else(|| panic!("{method}: {error}"));
+
+        assert_eq!((refusal.code.as_str(), refusal.status), ("invalid_client", 401), "{method}");
+    }
+}
+
+#[tokio::test]
 async fn registering_an_app_and_reading_the_protected_resource() {
     let _guard = LOCK.lock().await;
     let Some(base_url) = base_url() else { return };
@@ -731,11 +797,12 @@ async fn the_addresses_table_is_accepted_or_refused_as_a_base_url_an_endpoint_an
 
     for case in &table {
         let (name, url, ok) = (case["name"].as_str().unwrap(), case["url"].as_str().unwrap(), case["ok"].as_bool().unwrap());
-        let configs: [(&str, OAuthConfig); 4] = [
+        let configs: [(&str, OAuthConfig); 5] = [
             ("base url", OAuthConfig::new("a").base_url(url)),
             ("token endpoint", OAuthConfig::new("a").token_endpoint(url)),
             ("authorization endpoint", OAuthConfig::new("a").authorization_endpoint(url)),
             ("registration endpoint", OAuthConfig::new("a").registration_endpoint(url)),
+            ("revocation endpoint", OAuthConfig::new("a").revocation_endpoint(url)),
         ];
 
         for (place, config) in configs {
@@ -965,6 +1032,7 @@ fn the_api_manifest_names_exist_in_the_rust_sdk() {
         ("operations.parseCallback", "parse_callback"),
         ("operations.exchange", "exchange"),
         ("operations.refresh", "refresh"),
+        ("operations.revoke", "revoke"),
         ("operations.register", "register"),
         ("operations.clientMetadataDocumentJson", "to_json"),
         ("operations.defaultScopes", "defaults"),
@@ -1013,6 +1081,7 @@ fn the_api_manifest_names_exist_in_the_rust_sdk() {
         ("scopes.write:trading:live", "WriteTradingLive"),
         ("scopes.stream:market", "StreamMarket"),
         ("scopes.stream:trading", "StreamTrading"),
+        ("scopes.stream:events", "StreamEvents"),
         ("scopes.defaults", "defaults"),
     ]
     .into_iter()
@@ -1039,6 +1108,7 @@ async fn the_api_manifest_names_are_referenced_directly() {
     let _register = OAuth::register;
     let _exchange = OAuth::exchange;
     let _refresh = OAuth::refresh;
+    let _revoke = OAuth::revoke;
     let _protected: Option<ProtectedResourceMetadata> = None;
     let _method = ClientAuthMethod::None;
     let verifier: String = new_code_verifier().unwrap();
@@ -1077,7 +1147,7 @@ async fn the_api_manifest_names_are_referenced_directly() {
     assert_eq!(codes, listed);
 
     // The scope members, with the string values of the manifest, in its order; the defaults helper returns the default list.
-    let members = [Scope::ReadAccount, Scope::ReadTrading, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::WriteTradingLive, Scope::StreamMarket, Scope::StreamTrading];
+    let members = [Scope::ReadAccount, Scope::ReadTrading, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::WriteTradingLive, Scope::StreamMarket, Scope::StreamTrading, Scope::StreamEvents];
     let wanted: Vec<&str> = vectors["scopes"].as_array().unwrap().iter().map(|scope| scope.as_str().unwrap()).collect();
 
     assert_eq!(members.iter().map(Scope::as_str).collect::<Vec<_>>(), wanted);

@@ -8,14 +8,16 @@ use super::message::OrderEvent;
 use crate::models;
 use crate::Error;
 
-/// The two endpoints of the streaming API. A stream is one socket on one of them: open both to follow quotes and orders.
+/// The endpoints of the streaming API. A stream is one socket on one of them: open several to follow, say, quotes and orders.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum Endpoint {
-    /// `quotes`, from your broker accounts and TradersPost's market data sources. Needs the `stream:market` scope.
+    /// `quotes` and `bars`, from your broker accounts and TradersPost's market data sources. Needs the `stream:market` scope.
     Market,
     /// `orders` and `positions` of your broker accounts. Needs the `stream:trading` scope.
     Trading,
+    /// The app events of your TradersPost account, such as `signals` and `trades`. Needs the `stream:events` scope.
+    Events,
 }
 
 impl Endpoint {
@@ -24,6 +26,7 @@ impl Endpoint {
         match self {
             Endpoint::Market => "market",
             Endpoint::Trading => "trading",
+            Endpoint::Events => "events",
         }
     }
 }
@@ -39,10 +42,13 @@ pub(crate) enum Narrowed {
 /// One subscription: the channels, and what narrows them. It is sent after every `hello`, so it survives a reconnect.
 ///
 /// ```
+/// use traderspost::models::BarTimeframe;
 /// use traderspost::streaming::Subscription;
 ///
 /// let quotes = Subscription::quotes(["AAPL", "MSFT"]).min_interval_ms(250);
+/// let bars = Subscription::bars(["AAPL"], BarTimeframe::Variant5m);
 /// let trading = Subscription::orders_and_positions();
+/// let events = Subscription::app_events();
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Subscription {
@@ -53,6 +59,10 @@ pub struct Subscription {
     asset_classes: Option<Vec<String>>,
     events: Option<Vec<OrderEvent>>,
     min_interval_ms: Option<u32>,
+    timeframe: Option<models::BarTimeframe>,
+    session: Option<models::BarSessionChoice>,
+    /// Its channels are of the events endpoint: their names are open, so the names alone cannot tell.
+    app_events: bool,
 }
 
 impl Subscription {
@@ -67,6 +77,21 @@ impl Subscription {
         Subscription {
             channels: vec![models::StreamChannel::Quotes],
             symbols: symbols.into_iter().map(Into::into).collect(),
+            ..Subscription::default()
+        }
+    }
+
+    /// Candlestick bars of these symbols (the market endpoint), each as long as `timeframe`: the one that is forming as it changes,
+    /// then closed. Subscribe once for each chart. Accounts and [`sources`](Self::sources) work as for [`quotes`](Self::quotes).
+    pub fn bars<I, S>(symbols: I, timeframe: models::BarTimeframe) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Subscription {
+            channels: vec![models::StreamChannel::Bars],
+            symbols: symbols.into_iter().map(Into::into).collect(),
+            timeframe: Some(timeframe),
             ..Subscription::default()
         }
     }
@@ -86,6 +111,27 @@ impl Subscription {
         Subscription { channels: vec![models::StreamChannel::Orders, models::StreamChannel::Positions], ..Subscription::default() }
     }
 
+    /// The app events of your TradersPost account (the events endpoint): `signals` and `trades`. Each arrives as a
+    /// [`Message::AppEvent`](super::Message::AppEvent). They belong to the account, not to a broker connection, so the subscription
+    /// takes no accounts, symbols or sources. Not the [`events`](Self::events) filter, which narrows the order events of `orders`.
+    pub fn app_events() -> Self {
+        Self::app_events_on(["signals", "trades"])
+    }
+
+    /// The app events of these channels (the events endpoint). The names are sent as given, so a channel added after this version
+    /// of the SDK works by naming it; the server refuses one it does not know.
+    pub fn app_events_on<I, S>(channels: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Subscription {
+            channels: channels.into_iter().map(|channel| models::StreamChannel::Unrecognized(channel.into())).collect(),
+            app_events: true,
+            ..Subscription::default()
+        }
+    }
+
     /// Only these connection accounts (their ids). Every account of the credential when not set; an empty list
     /// is sent, and the gateway refuses it, as it does an empty list of [`sources`](Self::sources).
     pub fn accounts<I, S>(mut self, accounts: I) -> Self
@@ -98,7 +144,7 @@ impl Subscription {
         self
     }
 
-    /// Take quotes from these named market data feeds of TradersPost (the ids are in `hello.sources`, such as `massive` and `traderspost`).
+    /// Take quotes or bars from these named market data feeds of TradersPost (the ids are in `hello.sources`, such as `massive` and `traderspost`).
     /// They are not accounts and need none: with only sources named, `accounts` is left out of the subscribe.
     pub fn sources<I, S>(mut self, sources: I) -> Self
     where
@@ -134,22 +180,38 @@ impl Subscription {
         self
     }
 
+    /// The hours the `bars` of a stock cover: regular when not set. Other markets have one session.
+    pub fn session(mut self, session: models::BarSessionChoice) -> Self {
+        self.session = Some(session);
+        self
+    }
+
     /// The endpoint that carries the channels of the subscription, or an error when they are split over both.
     pub(crate) fn endpoint(&self) -> Result<Endpoint, Error> {
-        let market = self.channels.contains(&models::StreamChannel::Quotes);
-        let trading = self.channels.iter().any(|channel| *channel != models::StreamChannel::Quotes);
+        if self.app_events {
+            return Ok(Endpoint::Events);
+        }
+
+        let market = self.channels.iter().any(is_market);
+        let trading = !self.channels.iter().all(is_market);
 
         match (market, trading) {
             (true, false) => Ok(Endpoint::Market),
             (false, true) => Ok(Endpoint::Trading),
-            _ => Err(Error::Config("a subscription takes the channels of one endpoint: quotes on the market endpoint, orders and positions on the trading endpoint".to_owned())),
+            _ => Err(Error::Config("a subscription takes the channels of one endpoint: quotes and bars on the market endpoint, orders and positions on the trading endpoint".to_owned())),
         }
     }
 
-    /// Refuses a quotes subscription without symbols before it is kept or sent: the gateway refuses one, sources or not.
+    /// Refuses quotes or bars without symbols, and bars without a timeframe, before they are kept or sent: the gateway refuses them,
+    /// sources or not.
     pub(crate) fn check(&self) -> Result<(), Error> {
         if self.waits_for_symbols() {
-            return Err(Error::Config("a quotes subscription needs symbols".to_owned()));
+            return Err(Error::Config(format!("a {} subscription needs symbols", self.channels[0])));
+        }
+
+        // The default of the enum is no timeframe at all.
+        if self.timeframe.as_ref().is_some_and(|timeframe| timeframe.as_str().is_empty()) {
+            return Err(Error::Config("a bars subscription needs a timeframe".to_owned()));
         }
 
         Ok(())
@@ -190,9 +252,9 @@ impl Subscription {
         Narrowed::Changed
     }
 
-    /// Quotes with every symbol removed: the gateway refuses such a subscribe, so none is sent until there is a symbol.
+    /// Quotes or bars with every symbol removed: the gateway refuses such a subscribe, so none is sent until there is a symbol.
     pub(crate) fn waits_for_symbols(&self) -> bool {
-        self.symbols.is_empty() && self.channels.contains(&models::StreamChannel::Quotes)
+        self.symbols.is_empty() && self.channels.iter().any(is_market)
     }
 
     /// The `subscribe` command, with the client's `id`.
@@ -223,8 +285,20 @@ impl Subscription {
             command["min_interval_ms"] = json!(milliseconds);
         }
 
+        if let Some(timeframe) = &self.timeframe {
+            command["timeframe"] = json!(timeframe);
+
+            if let Some(session) = &self.session {
+                command["session"] = json!(session);
+            }
+        }
+
         command
     }
+}
+
+fn is_market(channel: &models::StreamChannel) -> bool {
+    matches!(channel, models::StreamChannel::Quotes | models::StreamChannel::Bars)
 }
 
 #[cfg(test)]
@@ -245,9 +319,34 @@ mod empty_list_tests {
     }
 
     #[test]
+    fn a_session_is_sent_with_bars_only() {
+        let session = models::BarSessionChoice::Extended;
+        let bars = Subscription::bars(["AAPL"], models::BarTimeframe::Variant5m).session(session.clone()).command("s1");
+
+        assert_eq!(bars, json!({ "op": "subscribe", "id": "s1", "channels": ["bars"], "symbols": ["AAPL"], "timeframe": "5m", "session": "extended" }));
+        assert!(Subscription::quotes(["AAPL"]).session(session).command("s2").get("session").is_none());
+    }
+
+    #[test]
     fn an_account_id_is_subscribed_in_lower_case() {
         let command = Subscription::orders().accounts(["ACC-9A4C"]).command("s1");
 
         assert_eq!(command["accounts"], json!(["acc-9a4c"]), "{command}");
+    }
+
+    #[test]
+    fn app_events_ask_for_their_channels_and_no_accounts() {
+        let subscription = Subscription::app_events();
+
+        assert_eq!(subscription.command("s1"), json!({ "op": "subscribe", "id": "s1", "channels": ["signals", "trades"] }));
+        assert_eq!(subscription.endpoint().unwrap(), Endpoint::Events);
+    }
+
+    #[test]
+    fn a_new_app_event_channel_is_asked_for_by_name() {
+        let subscription = Subscription::app_events_on(["strategies"]);
+
+        assert_eq!(subscription.command("s1"), json!({ "op": "subscribe", "id": "s1", "channels": ["strategies"] }));
+        assert_eq!(subscription.endpoint().unwrap(), Endpoint::Events);
     }
 }

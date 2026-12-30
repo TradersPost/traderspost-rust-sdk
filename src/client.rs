@@ -28,6 +28,11 @@ impl Client {
         Account { configuration: &self.configuration }
     }
 
+    /// The operations of the "Bars" group.
+    pub fn bars(&self) -> Bars<'_> {
+        Bars { configuration: &self.configuration }
+    }
+
     /// The operations of the "Brokers" group.
     pub fn brokers(&self) -> Brokers<'_> {
         Brokers { configuration: &self.configuration }
@@ -117,6 +122,198 @@ impl<'a> Account<'a> {
     }
 }
 
+/// The operations of the "Bars" group, from `Client::bars()`.
+#[derive(Clone, Copy, Debug)]
+pub struct Bars<'a> {
+    configuration: &'a Configuration,
+}
+
+impl<'a> Bars<'a> {
+    /// The broker's own historical candlesticks of one symbol, oldest first, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Follow them with the `bars` channel of the stream for the same account, symbol, timeframe and session: a bar is identified by its `time` in both, so a bar the stream sends replaces the one here. Stock prices are adjusted for splits and not for dividends. A broker without bars of the symbol is a 422, and no other source is read in its place. An Alpaca connection made before TradersPost asked Alpaca for market data access has no bars until you connect it again: the error says so with `next_step` `reconnect`.  Needs the `read:trading` scope.
+    pub fn list(&self, id: &str, symbol: &str, timeframe: models::BarTimeframe) -> BarsListRequest {
+        BarsListRequest::new(self.configuration, id, symbol, timeframe)
+    }
+
+    /// Historical candlesticks of one symbol from a market data source TradersPost streams itself, oldest first: for a chart that needs no broker connection. `source` is an id of `hello.sources` on the stream (`traderspost` or `massive`). Follow them with the `bars` channel of the stream for the same source, symbol, timeframe and session: a bar is identified by its `time` in both. Stocks, crypto and forex. Stock prices are adjusted for splits and not for dividends.  Needs the `read:trading` scope.
+    pub fn list_market_data(&self, source: &str, symbol: &str, timeframe: models::BarTimeframe) -> BarsListMarketDataRequest {
+        BarsListMarketDataRequest::new(self.configuration, source, symbol, timeframe)
+    }
+}
+
+/// The request of `Bars::list`: set the optional parameters, then `send().await`.
+#[derive(Clone, Debug)]
+pub struct BarsListRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    id: String,
+    symbol: String,
+    timeframe: models::BarTimeframe,
+    asset_class: Option<models::TickerAssetClass>,
+    session: Option<models::BarSessionChoice>,
+    start: Option<String>,
+    end: Option<String>,
+    limit: Option<i32>,
+    mode: Option<models::TradingMode>,
+}
+
+impl BarsListRequest {
+    pub(crate) fn new(configuration: &Configuration, id: &str, symbol: &str, timeframe: models::BarTimeframe) -> Self {
+        BarsListRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            id: id.to_owned(),
+            symbol: symbol.to_owned(),
+            timeframe,
+            asset_class: None,
+            session: None,
+            start: None,
+            end: None,
+            limit: None,
+            mode: None,
+        }
+    }
+
+    /// Sets `asset_class`.
+    pub fn asset_class(mut self, asset_class: models::TickerAssetClass) -> Self {
+        self.asset_class = Some(asset_class);
+        self
+    }
+
+    /// Sets `session`.
+    pub fn session(mut self, session: models::BarSessionChoice) -> Self {
+        self.session = Some(session);
+        self
+    }
+
+    /// Sets `start`.
+    pub fn start(mut self, start: impl Into<String>) -> Self {
+        self.start = Some(start.into());
+        self
+    }
+
+    /// Sets `end`.
+    pub fn end(mut self, end: impl Into<String>) -> Self {
+        self.end = Some(end.into());
+        self
+    }
+
+    /// Sets `limit`.
+    pub fn limit(mut self, limit: i32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Sets `mode`.
+    pub fn mode(mut self, mode: models::TradingMode) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::BarList, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::BarList>, Error> {
+        self.fetch().await
+    }
+
+    async fn fetch(&self) -> Result<Response<models::BarList>, Error> {
+        transport::path_id("id", &self.id)?;
+        transport::call_with(apis::bars::list_connection_account_bars(&self.configuration, &self.id, &self.symbol, self.timeframe.clone(), self.asset_class.clone(), self.session.clone(), self.start.as_deref(), self.end.as_deref(), self.limit.clone(), self.mode.clone()), &self.options).await
+    }
+}
+
+/// The request of `Bars::list_market_data`: set the optional parameters, then `send().await`.
+#[derive(Clone, Debug)]
+pub struct BarsListMarketDataRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    source: String,
+    symbol: String,
+    timeframe: models::BarTimeframe,
+    asset_class: Option<models::TickerAssetClass>,
+    session: Option<models::BarSessionChoice>,
+    start: Option<String>,
+    end: Option<String>,
+    limit: Option<i32>,
+}
+
+impl BarsListMarketDataRequest {
+    pub(crate) fn new(configuration: &Configuration, source: &str, symbol: &str, timeframe: models::BarTimeframe) -> Self {
+        BarsListMarketDataRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            source: source.to_owned(),
+            symbol: symbol.to_owned(),
+            timeframe,
+            asset_class: None,
+            session: None,
+            start: None,
+            end: None,
+            limit: None,
+        }
+    }
+
+    /// Sets `asset_class`.
+    pub fn asset_class(mut self, asset_class: models::TickerAssetClass) -> Self {
+        self.asset_class = Some(asset_class);
+        self
+    }
+
+    /// Sets `session`.
+    pub fn session(mut self, session: models::BarSessionChoice) -> Self {
+        self.session = Some(session);
+        self
+    }
+
+    /// Sets `start`.
+    pub fn start(mut self, start: impl Into<String>) -> Self {
+        self.start = Some(start.into());
+        self
+    }
+
+    /// Sets `end`.
+    pub fn end(mut self, end: impl Into<String>) -> Self {
+        self.end = Some(end.into());
+        self
+    }
+
+    /// Sets `limit`.
+    pub fn limit(mut self, limit: i32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::BarList, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::BarList>, Error> {
+        self.fetch().await
+    }
+
+    async fn fetch(&self) -> Result<Response<models::BarList>, Error> {
+        transport::path_id("source", &self.source)?;
+        transport::call_with(apis::bars::list_market_data_bars(&self.configuration, &self.source, &self.symbol, self.timeframe.clone(), self.asset_class.clone(), self.session.clone(), self.start.as_deref(), self.end.as_deref(), self.limit.clone()), &self.options).await
+    }
+}
+
 /// The operations of the "Brokers" group, from `Client::brokers()`.
 #[derive(Clone, Copy, Debug)]
 pub struct Brokers<'a> {
@@ -141,7 +338,7 @@ impl<'a> Brokers<'a> {
         transport::call_with(apis::brokers::get_broker(self.configuration, id), &options).await
     }
 
-    /// The order types, time in force values, order classes, bracket and trailing stop support, extended hours, options, index options and futures support, shorting, fractional quantity and quotes of a broker that can be connected to the account (`{id}` is its `id` or its `slug`), so an order can be built to fit it. Send `asset_class` to narrow them to one asset class. A new order through the API is sent as simple, bracket or oto, whatever else `order_classes` lists.  Needs the `read:account` scope.
+    /// The order types, time in force values, order classes, bracket and trailing stop support, extended hours, options, index options and futures support, shorting, fractional quantity and quotes of a broker that can be connected to the account (`{id}` is its `id` or its `slug`), so an order can be built to fit it, and what the broker reports about accounts, positions and orders, its limits, what it does in bulk, what it streams and how it is connected, so a client knows before it asks. Send `asset_class` to narrow them to one asset class. A new order through the API is sent as simple, bracket or oto, whatever else `order_classes` lists.  Needs the `read:account` scope.
     pub fn get_capabilities(&self, id: &str) -> BrokersGetCapabilitiesRequest {
         BrokersGetCapabilitiesRequest::new(self.configuration, id)
     }
@@ -336,7 +533,7 @@ impl<'a> ConnectionAccounts<'a> {
         ConnectionAccountsGetRequest::new(self.configuration, id)
     }
 
-    /// The broker's own live view of the account of a connection account: its type, cash, equity, buying power and the balance per currency, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Every amount is a decimal string in US dollars. A figure the broker does not report is null, never a zero that reads as an empty account: `cash` for a broker that does not report cash, `buying_power` for one that does not report buying power. A broker that reports neither is a 422.  Needs the `read:trading` scope.
+    /// The broker's own live view of the account of a connection account: its type, cash, equity, buying power and the balance per currency, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Every amount is a decimal string in US dollars. A figure the broker does not report is null, never a zero that reads as an empty account: `cash` for a broker that does not report cash, `previous_equity` for one that does not report the day's P&L of the account, `unrealized_pl` for one that does not send the open P&L with the account (add up the `unrealized_pl` of its positions instead), `opened_at` for one that does not send the date, `buying_power` for one that does not report buying power. A broker that reports neither cash nor buying power is a 422.  Needs the `read:trading` scope.
     pub fn get_broker_account(&self, id: &str) -> ConnectionAccountsGetBrokerAccountRequest {
         ConnectionAccountsGetBrokerAccountRequest::new(self.configuration, id)
     }
@@ -4022,12 +4219,12 @@ pub struct Quotes<'a> {
 }
 
 impl<'a> Quotes<'a> {
-    /// The broker's own current quote of one symbol, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). `symbol` is a query parameter, so a space, a slash or a `!` in it is allowed once the URL is encoded. It works for stocks, OCC options, index options, futures and crypto. `bid`, `ask`, `last` and `mark` are decimal strings, null when the broker sent none; a broker that reports only a last price repeats it as bid and ask. `time` is when the broker says the quote was made and `status` says whether it is `realtime` or `delayed` (`unknown` when the broker does not say): compare `time` with the clock to judge how fresh it is. A broker without a quote API is a 422 and a symbol it has no quote for a 404, never a guessed price.  Needs the `read:trading` scope.
+    /// The current quote of one symbol from the broker connection, read now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). `symbol` is a query parameter, so a space, a slash or a `!` in it is allowed once the URL is encoded. It works for stocks, OCC options, index options, futures and crypto. `bid`, `ask`, `last` and `mark` are decimal strings, null when the broker sent none; a broker that reports only a last price repeats it as bid and ask. `quoted_at` is when the source says the quote was made and `status` says whether it is `realtime` or `delayed` (`unknown` when the source does not say): compare `quoted_at` with the clock to judge how fresh it is. `source` says who priced it: the broker, or the market data used in its place. That is `massive` for Webull, and for Interactive Brokers when its quote is delayed or missing. A TradersPost Paper account has no broker quote: it answers from the market data source you saved on it, else with `massive` for stocks and crypto and `alpaca` for options. Futures, indexes and index options have no quote there (`404` `quote_not_found`) unless the source you saved covers them. The stream can answer differently for the same symbol: while the broker's quote is delayed, it sends TradersPost's own market data in its place, with `source` `traderspost`. A broker without a quote API is a 422 and a symbol it has no quote for a 404, never a guessed price.  Needs the `read:trading` scope.
     pub fn get(&self, id: &str, symbol: &str) -> QuotesGetRequest {
         QuotesGetRequest::new(self.configuration, id, symbol)
     }
 
-    /// The broker's own current quotes of up to 25 symbols in one read, read from the broker now (never cached, so it counts once against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Each quote is the same object as `GET .../quote`. A symbol the broker has no quote for is not an error: it is listed in `missing`, and the quotes it did return still come back, in the order asked. A symbol asked twice is quoted once. A broker without a quote API is a 422, and a symbol that cannot be read, or more than 25, a 422 on `symbols`.  Needs the `read:trading` scope.
+    /// The current quotes of up to 25 symbols from the broker connection in one read, read now (never cached, so it counts once against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Each quote is the same object as `GET .../quote`. A symbol the broker has no quote for is not an error: it is listed in `missing`, and the quotes it did return still come back, in the order asked. A symbol asked twice is quoted once. A broker without a quote API is a 422, and a symbol that cannot be read, or more than 25, a 422 on `symbols`.  Needs the `read:trading` scope.
     pub fn list(&self, id: &str, symbols: &[&str]) -> QuotesListRequest {
         QuotesListRequest::new(self.configuration, id, &symbols.join(","))
     }
@@ -5903,7 +6100,7 @@ pub struct Streaming<'a> {
 }
 
 impl<'a> Streaming<'a> {
-    /// Opens the real-time connections of an API client. It answers with one endpoint for each kind of data the credential's scopes allow, each with its own `url` (use it exactly as given, it can change) and `ticket`: `endpoints.market` (`stream:market`) carries quotes, for broker accounts, TradersPost Paper accounts and market data sources, and `endpoints.trading` (`stream:trading`) carries the orders and positions of broker accounts. A credential with only one of the scopes gets only that endpoint. Open one WebSocket on each endpoint you use, with the ticket of that endpoint within 60 seconds: as `Authorization: Bearer <ticket>` on the upgrade, or, from a browser, which cannot set headers, as the subprotocol `ticket.<ticket>` next to `traderspost.v1`. A ticket is single use, is accepted only on its own endpoint and is never placed in the URL. The API credential itself is never sent to the stream. Both endpoints speak the same protocol; a channel sent to the endpoint that does not carry it is refused with `wrong_endpoint`. Leave `accounts` out to list every broker account of the account that the credential may read (accounts connected later are added), or name the ones you want listed: the selection shapes the `accounts` and `limits` of this answer only, and does not restrict what a socket can stream, which its own `accounts` subscription decides. It needs the `stream:market` scope for quotes, the `stream:trading` scope for orders and positions, or both; a credential with neither is refused. A TradersPost Paper account is a streamable account like any other, but it carries the `quotes` channel only (TradersPost has no orders or positions stream for it): it is listed in `accounts` with `channels: [\"quotes\"]`, you subscribe to its quotes by its id, and its quotes come from the market data source saved on it, else from TradersPost's own market data. Orders and positions need a broker account that streams, such as that broker's own paper account; `endpoints.trading` is opened only when an account carries them. With the `stream:market` scope a session is opened even for an account with no connection at all, with `accounts` empty, for TradersPost's own market data (`sources`). The answer is `422` `no_streamable_accounts` only for a credential with `stream:trading` alone when no broker account can stream orders and positions. A session lasts about 15 minutes (`hello.expires_at` says exactly when): before it ends, call this again for new tickets and send each as `reauthorize` on its endpoint. A connection that never subscribed is closed after 120 seconds, one that pings with an `id` is closed after 60 seconds with nothing subscribed or about 75 of silence (`4410`): connect again when you have something to watch. The limits in the answer (`max_message_bytes` included) come from the plan: `max_connections` applies to each endpoint on its own and `max_symbols` to the market endpoint. Read them rather than building them in. The stream protocol is documented in the Streaming guide and its AsyncAPI document.  Needs, by what the call acts on, one of: `stream:market`; `stream:trading`.
+    /// Opens the real-time connections of an API client. It answers with one endpoint for each kind of data the credential's scopes allow, each with its own `url` (use it exactly as given, it can change) and `ticket`: `endpoints.market` (`stream:market`) carries quotes and bars, for broker accounts, TradersPost Paper accounts and market data sources, and `endpoints.trading` (`stream:trading`) carries the orders and positions of broker accounts, and `endpoints.events` (`stream:events`) carries the account's app events (such as signals and trades). A credential gets only the endpoints its scopes allow. Open one WebSocket on each endpoint you use, with the ticket of that endpoint within 60 seconds: as `Authorization: Bearer <ticket>` on the upgrade, or, from a browser, which cannot set headers, as the subprotocol `ticket.<ticket>` next to `traderspost.v1`. A ticket is single use, is accepted only on its own endpoint and is never placed in the URL. The API credential itself is never sent to the stream. Every endpoint speaks the same protocol; a channel sent to the endpoint that does not carry it is refused with `wrong_endpoint`. Leave `accounts` out to list every broker account of the account that the credential may read (accounts connected later are added), or name the ones you want listed: the selection shapes the `accounts` and `limits` of this answer only, and does not restrict what a socket can stream, which its own `accounts` subscription decides. It needs the `stream:market` scope for quotes and bars, the `stream:trading` scope for orders and positions, or the `stream:events` scope for events; a credential with none of them is refused. A TradersPost Paper account is a streamable account like any other, but it carries the `quotes` and `bars` channels only (TradersPost has no orders or positions stream for it): it is listed in `accounts` with `channels: [\"quotes\", \"bars\"]`, you subscribe to its quotes and bars by its id, and they come from the market data source saved on it, else from TradersPost's own market data. Orders and positions need a broker account that streams, such as that broker's own paper account; `endpoints.trading` is opened only when an account carries them. With the `stream:market` scope a session is opened even for an account with no connection at all, with `accounts` empty, for TradersPost's own market data (`sources`). The answer is `422` `no_streamable_accounts` only for a credential with `stream:trading` alone when no broker account can stream orders and positions. A session lasts about 15 minutes (`hello.expires_at` says exactly when): before it ends, call this again for new tickets and send each as `reauthorize` on its endpoint. A connection that never subscribed is closed after 120 seconds, one that pings with an `id` is closed after 60 seconds with nothing subscribed or about 75 of silence (`4410`): connect again when you have something to watch. The events endpoint closes only a connection that never subscribed, with no `goodbye`. The limits in the answer (`max_message_bytes` included) come from the plan: `max_connections` applies to each endpoint on its own and `max_symbols` to the market endpoint. The events endpoint instead has fixed limits of 10 subscriptions a connection and 20 connections an account. Read them rather than building them in. The stream protocol is documented in the Streaming guide and its AsyncAPI document.  Needs, by what the call acts on, one of: `stream:market`; `stream:trading`; `stream:events`.
     pub fn open(&self) -> StreamingOpenRequest {
         StreamingOpenRequest::new(self.configuration)
     }
@@ -5970,7 +6167,7 @@ impl<'a> Subscriptions<'a> {
         SubscriptionsCheckTickerRolloverRequest::new(self.configuration)
     }
 
-    /// Connects a strategy to a broker account: one of your own, or one of another account that you may subscribe to (list those with `GET /v1/strategies?owned=false`: the owner made it subscribable, and it is public, unlisted (reached by its id) or shared with you). Any other strategy is `strategy_unavailable`. Another account's strategy needs a broker that allows subscribing to other accounts' strategies, and the subscription is still yours: its settings, the broker account it trades through and whether it is on are yours to change, and it is turned off if the owner removes your access or stops sharing the strategy. A live subscription also needs the write:trading:live scope, and a paper subscription that submits its own orders the write:trading:paper scope. Send `enabled` as false to create it disabled. With `dry_run=true` nothing is saved and the answer is not the subscription: it is `would_create`, with the strategy_id, connection_account_id, mode and enabled as read, the settings as sent in `fields`, and `dropped_exit_legs`; there is no id and no trade_configuration. When the broker cannot attach the strategy's exit orders to entry orders the subscription is created without them and `dropped_exit_legs` says which. There is no check against a duplicate: a create that runs twice makes two subscriptions, and each signal then trades twice. Send an Idempotency-Key when you may retry: a retry with it gets the first answer back, a refusal (a 4xx answer) does not use the key up, and any other failure keeps it, so the same key is refused with 409: list the subscriptions first, and only if it was not created send it again with a new key.  Needs the `write:config` scope.  Needs, by what the call acts on, one of: nothing more; `write:trading:paper`; `write:trading:live`; `write:trading:paper` and `write:trading:live`.
+    /// Connects a strategy to a broker account: one of your own, or one of another account that you may subscribe to (list those with `GET /v1/strategies?owned=false`: the owner made it subscribable, and it is public, unlisted (reached by its id) or shared with you). Any other strategy is `strategy_unavailable`. Another account's strategy needs a broker that allows subscribing to other accounts' strategies, and the subscription is still yours: its settings, the broker account it trades through and whether it is on are yours to change, and it is turned off if the owner removes your access or stops sharing the strategy. A live subscription also needs the write:trading:live scope, and a paper subscription that submits its own orders the write:trading:paper scope. Send `enabled` as false to create it disabled. With `dry_run=true` nothing is saved and the answer is not the subscription: it is `would_create`, with the strategy_id, connection_account_id, mode and enabled as read, the settings as sent in `fields`, `dropped_exit_legs` and `warnings`; there is no id and no trade_configuration. When the broker cannot attach the strategy's exit orders to entry orders the subscription is created without them and `dropped_exit_legs` says which. Without `auto_submit` each trade waits for a person to approve it, and `warnings` says so. There is no check against a duplicate: a create that runs twice makes two subscriptions, and each signal then trades twice. Send an Idempotency-Key when you may retry: a retry with it gets the first answer back, a refusal (a 4xx answer) does not use the key up, and any other failure keeps it, so the same key is refused with 409: list the subscriptions first, and only if it was not created send it again with a new key.  Needs the `write:config` scope.  Needs, by what the call acts on, one of: nothing more; `write:trading:paper`; `write:trading:live`; `write:trading:paper` and `write:trading:live`.
     pub fn create(&self, body: models::CreateSubscriptionInput) -> SubscriptionsCreateRequest {
         SubscriptionsCreateRequest::new(self.configuration, body)
     }
@@ -8131,6 +8328,8 @@ impl models::TokenScope {
     pub const STREAM_MARKET: models::TokenScope = models::TokenScope::StreamColonMarket;
     /// `stream:trading`
     pub const STREAM_TRADING: models::TokenScope = models::TokenScope::StreamColonTrading;
+    /// `stream:events`
+    pub const STREAM_EVENTS: models::TokenScope = models::TokenScope::StreamColonEvents;
 }
 
 /// Called inside `models`: the generated wrapper types of the operations that can be previewed are for the crate only.

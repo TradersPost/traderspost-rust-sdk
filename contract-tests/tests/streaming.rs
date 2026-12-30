@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use traderspost::models::StreamChannel;
+use traderspost::models::{BarSessionChoice, BarTimeframe, StreamChannel};
 use traderspost::streaming::{ConnectError, ConnectRequest, Connector, Endpoint, Event, Frame, Message, SessionSource, Socket, SocketError, StreamBuilder, StreamError, StreamHandle, Subscription, Ticket};
 use traderspost::{Client, Error};
 
@@ -181,7 +181,14 @@ fn quote_json() -> Value {
     json!({
         "type": "quote", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"],
         "source": { "connection_account_id": "acc-1", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca" },
-        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": null }
+        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null }
+    })
+}
+
+fn bar_json(time: &str, close: &str, closed: bool) -> Value {
+    json!({
+        "type": "bar", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"], "source": { "source": "massive" },
+        "data": { "symbol": "AAPL", "timeframe": "1m", "session": "regular", "time": time, "open": "189.10", "high": "189.40", "low": "189.00", "close": close, "volume": null, "closed": closed }
     })
 }
 
@@ -289,7 +296,7 @@ async fn a_market_only_session_streams_quotes_of_the_paper_account() {
     peer.send(&json!({
         "type": "quote", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"],
         "source": { "connection_account_id": "paper-1", "mode": "paper", "broker_slug": "traderspost", "platform_broker_slug": "traderspost" },
-        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": null }
+        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null }
     }));
     let Message::Quote(quote) = next_message(&mut stream).await else { panic!("quote") };
     assert_eq!(quote.data.symbol, "AAPL");
@@ -320,13 +327,38 @@ async fn a_subscription_naming_only_sources_streams_quotes_of_a_feed() {
     peer.send(&json!({
         "type": "quote", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"],
         "source": { "source": "massive" },
-        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": "massive" }
+        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": "massive", "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null }
     }));
     let Message::Quote(quote) = next_message(&mut stream).await else { panic!("quote") };
     assert_eq!(quote.source.source.as_deref(), Some("massive"));
     assert!(quote.source.connection_account_id.is_none());
 
     stream.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_subscribes_to_bars_again_after_a_reconnect_and_types_them() {
+    let mut rig = Rig::new();
+    let bars = Subscription::bars(["AAPL"], BarTimeframe::Variant1m).session(BarSessionChoice::Extended).accounts(["acc-1"]);
+    let mut stream = rig.builder(Endpoint::Market).subscribe(bars).connect().unwrap();
+    let expected = json!({ "op": "subscribe", "id": "s1", "channels": ["bars"], "symbols": ["AAPL"], "timeframe": "1m", "session": "extended", "accounts": ["acc-1"] });
+
+    let mut first = rig.peer().await;
+    first.hello();
+    assert_eq!(first.command("subscribe").await, expected);
+    first.close(1006);
+    next_reconnecting(&mut stream).await;
+
+    let mut second = rig.peer().await;
+    second.hello();
+    next_message(&mut stream).await;
+    assert_eq!(second.command("subscribe").await, expected);
+
+    second.send(&bar_json("2026-01-02T15:04:00Z", "189.20", false));
+    let Message::Bar(bar) = next_message(&mut stream).await else { panic!("bar") };
+    assert_eq!((bar.data.symbol.as_str(), &bar.data.timeframe, bar.data.session.as_str(), bar.data.closed), ("AAPL", &BarTimeframe::Variant1m, "regular", false));
+    assert_eq!((bar.data.bar.time.as_str(), bar.data.bar.close.as_str(), bar.data.bar.volume), ("2026-01-02T15:04:00Z", "189.20", None));
+    assert_eq!(bar.source.source.as_deref(), Some("massive"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -355,11 +387,11 @@ async fn it_types_orders_positions_and_snapshots_and_keeps_what_it_does_not_know
     assert_eq!(position.data.quantity, "-5");
     assert_eq!(position.data.side, traderspost::streaming::Side::Short);
 
-    let position = json!({ "symbol": "AAPL", "asset_class": "us_equity", "side": "long", "quantity": "5", "average_entry_price": "100", "current_price": null, "underlying_symbol": null, "strike_price": null, "option_type": null, "expiration_date": null, "unrealized_pl": "0", "market_value": "500" });
+    let position = json!({ "symbol": "AAPL", "asset_class": "us_equity", "side": "long", "quantity": "5", "average_entry_price": "100", "current_price": null, "underlying_symbol": null, "strike_price": null, "option_type": null, "expiration_date": null, "unrealized_pl": "0", "market_value": "500", "cost_basis": "500", "lastday_price": null, "unrealized_intraday_pl": null, "value_currency": "USD", "point_value": "1", "min_move": "0.01", "asset_id": "AAPL", "ticker_id": null });
     peer.send(&with(json!({ "type": "snapshot", "ts": HELLO_TS, "subscription_id": "sub_2", "stream": "positions", "seq": 4, "as_of": HELLO_TS, "reason": "subscribe", "part": 1, "parts": 2, "data": [position] })));
     let Message::Snapshot(snapshot) = next_message(&mut stream).await else { panic!("snapshot") };
     assert_eq!((snapshot.part, snapshot.parts, snapshot.reason), (1, 2, traderspost::streaming::SnapshotReason::Subscribe));
-    assert!(matches!(snapshot.data, traderspost::streaming::SnapshotData::Positions(ref items) if items[0].market_value == "500"));
+    assert!(matches!(snapshot.data, traderspost::streaming::SnapshotData::Positions(ref items) if items[0].market_value.as_deref() == Some("500")));
 
     peer.send(&with(json!({ "type": "account.status", "ts": HELLO_TS, "channel": "orders", "state": "teleporting", "reason": "new_reason" })));
     let Message::AccountStatus(status) = next_message(&mut stream).await else { panic!("status") };
@@ -677,6 +709,25 @@ async fn a_slow_consumer_loses_nothing_and_the_socket_is_not_read_while_the_queu
     }
 
     assert_eq!(seen, (0..10).map(|number| number.to_string()).collect::<Vec<_>>());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_consumer_reads_every_bar_in_order() {
+    let mut rig = Rig::new();
+    let mut stream = rig.builder(Endpoint::Market).queue_capacity(1).connect().unwrap();
+    let peer = rig.peer().await;
+    peer.hello();
+
+    let sent = [("2026-01-02T15:04:00Z", "1", false), ("2026-01-02T15:04:00Z", "2", true), ("2026-01-02T15:05:00Z", "3", false), ("2026-01-02T15:05:00Z", "4", true)];
+    for (time, close, closed) in sent {
+        peer.send(&bar_json(time, close, closed));
+    }
+
+    assert!(matches!(next_message(&mut stream).await, Message::Hello(_)));
+    for expected in sent {
+        let Message::Bar(bar) = next_message(&mut stream).await else { panic!("bar") };
+        assert_eq!((bar.data.bar.time.as_str(), bar.data.bar.close.as_str(), bar.data.closed), expected);
+    }
 }
 
 #[tokio::test(start_paused = true)]

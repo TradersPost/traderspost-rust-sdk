@@ -126,6 +126,7 @@ impl From<&str> for ContentType {
 }
 
 pub mod account;
+pub mod bars;
 pub mod brokers;
 pub mod connection_accounts;
 pub mod connections;

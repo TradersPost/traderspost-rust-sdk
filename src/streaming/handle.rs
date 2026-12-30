@@ -229,8 +229,8 @@ impl StreamBuilder {
     ///
     /// # Errors
     ///
-    /// [`Error::Config`] when a subscription takes channels the endpoint does not carry (`quotes` on the market endpoint, `orders`
-    /// and `positions` on the trading endpoint), when `ping_interval` or `silence_timeout` is zero, or when there is no Tokio runtime.
+    /// [`Error::Config`] when a subscription takes channels the endpoint does not carry (`quotes` and `bars` on the market endpoint,
+    /// `orders` and `positions` on the trading endpoint, app events on the events endpoint), when quotes or bars name no symbol or bars no timeframe, when `ping_interval` or `silence_timeout` is zero, or when there is no Tokio runtime.
     pub fn connect(self) -> Result<StreamHandle, Error> {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| Error::Config("a stream needs a Tokio runtime: call connect() inside one".to_owned()))?;
         if self.settings.ping_interval.is_zero() || self.settings.silence_timeout.is_zero() {
@@ -367,7 +367,7 @@ impl StreamControl {
     ///
     /// # Errors
     ///
-    /// [`StreamError::Session`] with an [`Error::Config`] when the endpoint does not carry its channels or quotes name no symbol, and [`StreamError::Closed`]
+    /// [`StreamError::Session`] with an [`Error::Config`] when the endpoint does not carry its channels, or quotes or bars name no symbol or bars no timeframe, and [`StreamError::Closed`]
     /// when the stream is over.
     pub async fn subscribe(&self, subscription: Subscription) -> Result<SubscriptionId, StreamError> {
         match subscription.endpoint() {
@@ -389,7 +389,7 @@ impl StreamControl {
         self.send(Command::Unsubscribe { id: id.0.clone() }).await
     }
 
-    /// Adds and removes the symbols of a `quotes` subscription.
+    /// Adds and removes the symbols of a `quotes` or `bars` subscription.
     pub async fn modify_symbols<A, R, S, T>(&self, id: &SubscriptionId, add: A, remove: R) -> Result<(), StreamError>
     where
         A: IntoIterator<Item = S>,
@@ -413,8 +413,19 @@ impl StreamControl {
 }
 
 #[cfg(test)]
-mod empty_quotes_tests {
+mod incomplete_market_tests {
     use super::*;
+    use crate::models::BarTimeframe;
+
+    #[tokio::test]
+    async fn a_bars_subscription_without_symbols_or_a_timeframe_is_refused_at_once() {
+        let client = crate::Client::new("token").unwrap();
+        let none: [&str; 0] = [];
+        let refused = |subscription| client.stream(Endpoint::Market).subscribe(subscription).connect().err().unwrap().to_string();
+
+        assert!(refused(Subscription::bars(none, BarTimeframe::Variant5m)).contains("a bars subscription needs symbols"));
+        assert!(refused(Subscription::bars(["AAPL"], BarTimeframe::default())).contains("a bars subscription needs a timeframe"));
+    }
 
     #[tokio::test]
     async fn a_quotes_subscription_without_symbols_is_refused_at_once() {
