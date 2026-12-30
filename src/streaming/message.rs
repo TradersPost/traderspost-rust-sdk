@@ -229,7 +229,7 @@ pub struct Hello {
     /// The accounts the credential may stream.
     #[serde(default)]
     pub accounts: Vec<StreamAccount>,
-    /// The market data feeds the credential may take quotes from.
+    /// The market data feeds the credential may take quotes and bars from.
     #[serde(default)]
     pub sources: Vec<StreamSource>,
 }
@@ -362,11 +362,11 @@ pub struct Pong {
     pub id: Option<String>,
 }
 
-/// Where a quote came from: an account (its fields are set) or a market data source (`source` is set).
+/// Where a quote or a bar came from: an account (its fields are set) or a market data source (`source` is set).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[non_exhaustive]
 pub struct Source {
-    /// The connection account, when the quote came from an account's broker.
+    /// The connection account, when it came from an account's broker.
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_account_id: Option<String>,
@@ -401,6 +401,39 @@ pub struct QuoteEvent {
     pub source: Source,
     /// The quote.
     pub data: models::Quote,
+}
+
+/// A bar of the stream: the REST bar, the series it belongs to and whether it is over.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[non_exhaustive]
+pub struct StreamBar {
+    /// The symbol as TradersPost reads it.
+    pub symbol: String,
+    /// How long the bar is.
+    pub timeframe: models::BarTimeframe,
+    /// The hours the series covers: `Regular` or `Extended` for stocks, `Continuous` for every other market.
+    pub session: models::bar_list::Session,
+    /// The bar, as `client.bars().list(..)` answers it.
+    #[serde(flatten)]
+    pub bar: models::Bar,
+    /// False while the bar is forming.
+    pub closed: bool,
+}
+
+/// A candlestick bar, forming or closed. It is the whole bar: replace the one you hold with the same `time`. A closed bar can be sent
+/// again, corrected. Bars missed while disconnected are not sent again: read them with `client.bars()` after the next [`Hello`].
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[non_exhaustive]
+pub struct BarEvent {
+    /// When the server sent it.
+    pub ts: String,
+    /// The subscriptions this frame is for.
+    #[serde(default)]
+    pub subscriptions: Vec<String>,
+    /// Where the bar came from.
+    pub source: Source,
+    /// The bar and its series.
+    pub data: StreamBar,
 }
 
 /// The health of one account's upstream.
@@ -760,6 +793,37 @@ impl<T> RawSnapshot<T> {
     }
 }
 
+/// Something that happened on your TradersPost account, such as a signal or a trade (the events endpoint, `stream:events`).
+///
+/// A kind of event added later is read the same way, so `kind`, `stream` and `event` are text. `data` holds the ids of what the
+/// event is about: read the object from REST when you need more. Missed events are not replayed, and one can arrive twice: drop a
+/// repeat by its `event_id`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[non_exhaustive]
+pub struct AppEvent {
+    /// The `type` of the protocol: what the event is about, such as `signal` or `trade`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// When the server sent it.
+    #[serde(default)]
+    pub ts: String,
+    /// The subscriptions this frame is for.
+    #[serde(default)]
+    pub subscriptions: Vec<String>,
+    /// The channel it came on, such as `signals` or `trades`.
+    pub stream: String,
+    /// What happened, such as `created` or `submitted`.
+    pub event: String,
+    /// The id of this event, the same if it arrives again.
+    pub event_id: String,
+    /// The TradersPost account it belongs to.
+    pub account_id: String,
+    /// When it happened.
+    pub occurred_at: String,
+    /// The ids of what the event is about (`id`, and for instance `webhook_id` or `status`), unknown keys kept.
+    pub data: serde_json::Map<String, Value>,
+}
+
 /// A message of the stream.
 ///
 /// Match the ones you use and leave the rest to `_`: the enum is `#[non_exhaustive]`, so a message type added later is not a breaking
@@ -781,6 +845,8 @@ pub enum Message {
     Pong(Pong),
     /// A quote.
     Quote(QuoteEvent),
+    /// A candlestick bar, forming or closed.
+    Bar(BarEvent),
     /// An account's upstream changed state.
     AccountStatus(AccountStatus),
     /// A market data source's upstream changed state.
@@ -797,12 +863,14 @@ pub enum Message {
     Position(PositionMessage),
     /// The full state of the orders or the positions of an account.
     Snapshot(Snapshot),
+    /// Something that happened on your TradersPost account: a signal, a trade, or a kind added later.
+    AppEvent(AppEvent),
     /// A message this version does not know, or cannot read (a frame that repeats a JSON key of its type included), as it came.
     Unrecognized(Value),
 }
 
 impl Message {
-    /// The `type` of the protocol: `quote`, `order`, `account.status`, ... (what an unrecognized message says, or empty).
+    /// The `type` of the protocol: `quote`, `bar`, `order`, `account.status`, `trade`, ... (what an unrecognized message says, or empty).
     pub fn kind(&self) -> &str {
         match self {
             Message::Hello(_) => "hello",
@@ -812,6 +880,7 @@ impl Message {
             Message::Reauthorized(_) => "reauthorized",
             Message::Pong(_) => "pong",
             Message::Quote(_) => "quote",
+            Message::Bar(_) => "bar",
             Message::AccountStatus(_) => "account.status",
             Message::SourceStatus(_) => "source.status",
             Message::AccessChanged(_) => "access.changed",
@@ -820,6 +889,7 @@ impl Message {
             Message::Order(_) => "order",
             Message::Position(_) => "position",
             Message::Snapshot(_) => "snapshot",
+            Message::AppEvent(event) => &event.kind,
             Message::Unrecognized(value) => value.get("type").and_then(Value::as_str).unwrap_or_default(),
         }
     }
@@ -847,6 +917,7 @@ impl Message {
             "reauthorized" => typed(text, Message::Reauthorized),
             "pong" => typed(text, Message::Pong),
             "quote" => typed(text, Message::Quote),
+            "bar" => typed(text, Message::Bar),
             "account.status" => typed(text, Message::AccountStatus),
             "source.status" => typed(text, Message::SourceStatus),
             "access.changed" => typed(text, Message::AccessChanged),
@@ -855,7 +926,8 @@ impl Message {
             "order" => typed(text, Message::Order),
             "position" => typed(text, Message::Position),
             "snapshot" => Snapshot::from_str(text, head.stream.as_ref()?).ok().map(Message::Snapshot),
-            _ => None,
+            // No other message claims the frame: it is an app event when it has the fields of one, whatever its type.
+            _ => typed(text, Message::AppEvent),
         }
     }
 
@@ -927,6 +999,7 @@ impl Serialize for Message {
             Message::Reauthorized(inner) => tagged("reauthorized", inner)?,
             Message::Pong(inner) => tagged("pong", inner)?,
             Message::Quote(inner) => tagged("quote", inner)?,
+            Message::Bar(inner) => tagged("bar", inner)?,
             Message::AccountStatus(inner) => tagged("account.status", inner)?,
             Message::SourceStatus(inner) => tagged("source.status", inner)?,
             Message::AccessChanged(inner) => tagged("access.changed", inner)?,
@@ -935,6 +1008,7 @@ impl Serialize for Message {
             Message::Order(inner) => with_stream("orders", tagged("order", inner)?),
             Message::Position(inner) => with_stream("positions", tagged("position", inner)?),
             Message::Snapshot(inner) => return inner.serialize(serializer),
+            Message::AppEvent(inner) => return inner.serialize(serializer),
             Message::Unrecognized(value) => return value.serialize(serializer),
         };
 
@@ -951,13 +1025,14 @@ mod tests {
     // Frames of the real gateway (the contract tests replay the whole set through a stream).
     const HELLO: &str = r#"{"type":"hello","protocol":"traderspost.stream.v1","session_id":"ses_00000000000000000001","expires_at":"2026-12-20T13:18:37.178Z","heartbeat_interval_ms":25000,"limits":{"max_connections":2,"max_subscriptions":25,"max_symbols":100,"max_message_bytes":16384},"accounts":[{"connection_account_id":"00000000-0000-4000-8000-000000000001","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca","channels":["orders","positions"]}],"sources":[],"ts":"2026-12-20T13:03:37.178Z"}"#;
     const ORDERS: &str = r#"{"type":"snapshot","subscription_id":"sub_1","connection_account_id":"00000000-0000-4000-8000-000000000001","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca","stream":"orders","seq":1,"as_of":"2026-12-20T13:03:37.398Z","reason":"subscribe","part":1,"parts":1,"data":[{"id":"00000000-0000-4000-8000-000000000003","symbol":"BTC-USD","asset_class":"crypto","side":"buy","instruction":"buy","type":"limit","status":"new","quantity":"0.001","filled_quantity":"0","notional":null,"estimated_quantity":null,"limit_price":"46472.3","stop_price":null,"trail_type":null,"trail_price":null,"trail_percent":null,"time_in_force":"gtc","good_until_date":null,"extended_hours":false,"client_order_id":"00000000-0000-4000-8000-000000000004","order_class":"simple","underlying_symbol":null,"strike_price":null,"option_type":null,"expiration_date":null,"average_fill_price":null,"fees":null,"fee_currency":null,"reject_reason":null,"parent_order_id":null,"replaces":"00000000-0000-4000-8000-000000000005","replaced_by":null,"created_at":"2026-12-20T13:02:29.162Z","submitted_at":"2026-12-20T13:02:29.215Z","filled_at":null,"expired_at":null,"canceled_at":null,"failed_at":null,"replaced_at":null,"legs":[]}],"ts":"2026-12-20T13:03:37.398Z"}"#;
-    const POSITIONS: &str = r#"{"type":"snapshot","subscription_id":"sub_1","connection_account_id":"00000000-0000-4000-8000-000000000001","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca","stream":"positions","seq":1,"as_of":"2026-12-20T13:03:37.398Z","reason":"subscribe","part":1,"parts":1,"data":[{"symbol":"BTC-USD","asset_class":"crypto","side":"long","quantity":"0.001995","average_entry_price":"46533.561","current_price":null,"underlying_symbol":null,"strike_price":null,"option_type":null,"expiration_date":null,"unrealized_pl":"-0.021268","market_value":"92.813186"}],"ts":"2026-12-20T13:03:37.398Z"}"#;
-    const QUOTE: &str = r#"{"type":"quote","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com"},"ts":"2026-12-20T13:03:38.175Z"}"#;
+    const POSITIONS: &str = r#"{"type":"snapshot","subscription_id":"sub_1","connection_account_id":"00000000-0000-4000-8000-000000000001","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca","stream":"positions","seq":1,"as_of":"2026-12-20T13:03:37.398Z","reason":"subscribe","part":1,"parts":1,"data":[{"symbol":"BTC-USD","asset_class":"crypto","side":"long","quantity":"0.001995","average_entry_price":"46533.561","current_price":null,"underlying_symbol":null,"strike_price":null,"option_type":null,"expiration_date":null,"unrealized_pl":"-0.021268","market_value":"92.813186","cost_basis":"92.834454","lastday_price":null,"unrealized_intraday_pl":null,"value_currency":"USD","point_value":"1","min_move":"0.01","asset_id":"BTC-USD","ticker_id":null}],"ts":"2026-12-20T13:03:37.398Z"}"#;
+    const QUOTE: &str = r#"{"type":"quote","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com","point_value":"1","min_move":"0.01","base_min_move":null,"account_conversion":null},"ts":"2026-12-20T13:03:38.175Z"}"#;
+    const BAR: &str = r#"{"type":"bar","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","timeframe":"1m","session":"continuous","time":"2026-12-28T07:15:00Z","open":"47949.68","high":"47949.68","low":"47888","close":"47891.28","volume":"3.0495","closed":false},"ts":"2026-12-28T07:15:22.431Z"}"#;
     const ACCOUNT_STATUS: &str = r#"{"type":"account.status","ts":"2026-12-20T07:35:41.227Z","connection_account_id":"00000000-0000-4000-8000-000000000001","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca","channel":"orders","state":"open","since":"2026-12-20T07:35:41.227Z"}"#;
     const ERROR: &str = r#"{"type":"error","ts":"2026-12-20T13:03:37.180Z","id":"s1","code":"not_found","message":"Unknown account."}"#;
 
     fn frames() -> Vec<Value> {
-        [HELLO, ORDERS, POSITIONS, QUOTE, ACCOUNT_STATUS, ERROR].iter().map(|frame| serde_json::from_str(frame).unwrap()).collect()
+        [HELLO, ORDERS, POSITIONS, QUOTE, BAR, ACCOUNT_STATUS, ERROR].iter().map(|frame| serde_json::from_str(frame).unwrap()).collect()
     }
 
     #[test]
@@ -972,7 +1047,7 @@ mod tests {
             kinds.insert(message.kind().to_owned());
         }
 
-        assert_eq!(kinds.len(), 5);
+        assert_eq!(kinds.len(), 6);
     }
 
     #[test]
@@ -1011,6 +1086,54 @@ mod tests {
         assert!(matches!(Message::parse(&bad_stream.to_string()), Message::Unrecognized(value) if value == bad_stream));
     }
 
+    const SIGNAL_EVENT: &str = r#"{"type":"signal","ts":"2026-01-02T15:04:05.482Z","subscriptions":["s1"],"stream":"signals","event":"created","event_id":"01948a2e-7c31-7d5a-9b64-2f1e8c0a9d36","account_id":"0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21","occurred_at":"2026-01-02T15:04:05Z","data":{"id":"8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15","webhook_id":"5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148"}}"#;
+    const TRADE_EVENT: &str = r#"{"type":"trade","ts":"2026-01-02T15:04:05.482Z","subscriptions":["s1"],"stream":"trades","event":"submitted","event_id":"01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37","account_id":"0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21","occurred_at":"2026-01-02T15:04:05Z","data":{"id":"8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15","subscription_id":"5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148","strategy_id":"2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2","status":"submitted"}}"#;
+
+    #[test]
+    fn signal_and_trade_events_are_app_events_and_are_written_as_they_came() {
+        for text in [SIGNAL_EVENT, TRADE_EVENT] {
+            let frame: Value = serde_json::from_str(text).unwrap();
+            let message = Message::parse(text);
+
+            assert_eq!(message.kind(), frame["type"].as_str().unwrap());
+            assert_eq!(serde_json::to_value(&message).unwrap(), frame);
+
+            let Message::AppEvent(event) = message else { panic!("not an app event: {text}") };
+            assert_eq!((event.stream.as_str(), event.event.as_str()), (frame["stream"].as_str().unwrap(), frame["event"].as_str().unwrap()));
+            assert_eq!(Value::Object(event.data), frame["data"]);
+        }
+    }
+
+    #[test]
+    fn a_new_kind_of_app_event_is_read_by_its_shape() {
+        let mut frame: Value = serde_json::from_str(TRADE_EVENT).unwrap();
+        frame["type"] = json!("strategy");
+        frame["stream"] = json!("strategies");
+        frame["event"] = json!("disabled");
+        frame["data"] = json!({ "id": "strategy-1", "added_later": [1] });
+
+        let Message::AppEvent(event) = Message::parse(&frame.to_string()) else { panic!("not an app event: {frame}") };
+
+        assert_eq!((event.kind.as_str(), event.stream.as_str()), ("strategy", "strategies"));
+        assert_eq!(event.data["added_later"], json!([1]));
+    }
+
+    #[test]
+    fn a_frame_without_the_shape_of_an_app_event_stays_unrecognized() {
+        let frame: Value = serde_json::from_str(TRADE_EVENT).unwrap();
+
+        for field in ["type", "stream", "event", "event_id", "account_id", "occurred_at", "data"] {
+            let mut lacking = frame.clone();
+            lacking.as_object_mut().unwrap().remove(field);
+
+            assert!(matches!(Message::parse(&lacking.to_string()), Message::Unrecognized(value) if value == lacking), "{field}");
+        }
+
+        let mut not_an_object = frame;
+        not_an_object["data"] = json!([1]);
+        assert!(matches!(Message::parse(&not_an_object.to_string()), Message::Unrecognized(_)));
+    }
+
     #[test]
     fn what_is_not_a_known_message_is_unrecognized_as_it_came() {
         let unknown = r#"{"type":"future.thing","extra":[1,2]}"#;
@@ -1018,7 +1141,7 @@ mod tests {
         assert_eq!(Message::parse(unknown).kind(), "future.thing");
 
         // A known type whose fields do not read, a type that is not text, no type, and what is not an object.
-        for text in [r#"{"type":"quote"}"#, r#"{"type":7}"#, r#"{"a":1}"#, "[1]", "null", "7"] {
+        for text in [r#"{"type":"quote"}"#, r#"{"type":"bar"}"#, r#"{"type":7}"#, r#"{"a":1}"#, "[1]", "null", "7"] {
             let expected: Value = serde_json::from_str(text).unwrap();
 
             assert!(matches!(Message::parse(text), Message::Unrecognized(value) if value == expected), "{text}");
@@ -1039,6 +1162,7 @@ mod tests {
             QUOTE.replacen(r#"{"type":"quote","#, r#"{"type":"quote","type":"quote","#, 1),
             QUOTE.replacen(r#""data":{"symbol":"BTC-USD","#, r#""data":{"symbol":"BTC-USD","symbol":"ETH-USD","#, 1),
             QUOTE.replacen(r#""subscriptions":["sub_1"],"#, r#""subscriptions":["sub_1"],"subscriptions":["sub_2"],"#, 1),
+            BAR.replacen(r#""open":"47949.68","#, r#""open":"47949.68","open":"1","#, 1),
             ORDERS.replacen(r#""stream":"orders","#, r#""stream":"orders","stream":"positions","#, 1),
             ORDERS.replacen(r#""symbol":"BTC-USD","#, r#""symbol":"BTC-USD","symbol":"ETH-USD","#, 1),
         ];
@@ -1048,6 +1172,20 @@ mod tests {
 
             assert_eq!(value, serde_json::from_str::<Value>(&text).unwrap(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_bar_keeps_a_timeframe_and_a_session_it_does_not_know_and_is_written_as_it_came() {
+        let mut frame: Value = serde_json::from_str(BAR).unwrap();
+        frame["data"]["timeframe"] = json!("2h");
+        frame["data"]["session"] = json!("overnight");
+        frame["data"]["volume"] = Value::Null;
+
+        let message = Message::parse(&frame.to_string());
+        let Message::Bar(bar) = &message else { panic!("not a bar: {message:?}") };
+
+        assert_eq!((bar.data.timeframe.as_str(), bar.data.session.as_str(), &bar.data.bar.volume), ("2h", "overnight", &None));
+        assert_eq!(serde_json::to_value(&message).unwrap(), frame);
     }
 
     #[test]

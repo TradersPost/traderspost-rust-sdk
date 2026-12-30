@@ -165,6 +165,8 @@ pub enum Scope {
     StreamMarket,
     /// `stream:trading`
     StreamTrading,
+    /// `stream:events`: the app events stream. Not one of the [`defaults`](Scope::defaults): ask for it on purpose.
+    StreamEvents,
     /// A scope this version does not know (a server may add one); its text, as sent.
     Other(String),
 }
@@ -185,6 +187,7 @@ impl Scope {
             Scope::WriteTradingLive => "write:trading:live",
             Scope::StreamMarket => "stream:market",
             Scope::StreamTrading => "stream:trading",
+            Scope::StreamEvents => "stream:events",
             Scope::Other(text) => text,
         }
     }
@@ -202,6 +205,7 @@ impl FromStr for Scope {
             "write:trading:live" => Scope::WriteTradingLive,
             "stream:market" => Scope::StreamMarket,
             "stream:trading" => Scope::StreamTrading,
+            "stream:events" => Scope::StreamEvents,
             other => Scope::Other(other.to_owned()),
         })
     }
@@ -341,6 +345,7 @@ pub struct OAuthConfig {
     authorization_endpoint: Option<String>,
     token_endpoint: Option<String>,
     registration_endpoint: Option<String>,
+    revocation_endpoint: Option<String>,
     ca_certificate: Option<CaCertificate>,
 }
 
@@ -354,6 +359,7 @@ impl fmt::Debug for OAuthConfig {
             .field("authorization_endpoint", &self.authorization_endpoint)
             .field("token_endpoint", &self.token_endpoint)
             .field("registration_endpoint", &self.registration_endpoint)
+            .field("revocation_endpoint", &self.revocation_endpoint)
             .finish_non_exhaustive()
     }
 }
@@ -372,11 +378,13 @@ impl OAuthConfig {
             authorization_endpoint: None,
             token_endpoint: None,
             registration_endpoint: None,
+            revocation_endpoint: None,
             ca_certificate: None,
         }
     }
 
-    /// The API address (the production one by default). The token and registration endpoints are found under it unless named.
+    /// The API address (the production one by default). The token, registration and revocation endpoints are found under it
+    /// unless named.
     pub fn base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into();
         self
@@ -443,6 +451,12 @@ impl OAuthConfig {
         self
     }
 
+    /// The revocation endpoint, when it is not `<base url>/oauth/revoke`.
+    pub fn revocation_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.revocation_endpoint = Some(endpoint.into());
+        self
+    }
+
     /// The configuration with the endpoints the server announced (see [`OAuth::discover`]).
     pub fn with_metadata(mut self, metadata: &OAuthMetadata) -> Self {
         // A blank field of the document leaves the endpoint you named as it is.
@@ -450,6 +464,7 @@ impl OAuthConfig {
             (&mut self.authorization_endpoint, &metadata.authorization_endpoint),
             (&mut self.token_endpoint, &metadata.token_endpoint),
             (&mut self.registration_endpoint, &metadata.registration_endpoint),
+            (&mut self.revocation_endpoint, &metadata.revocation_endpoint),
         ] {
             if !announced.trim().is_empty() {
                 *endpoint = Some(announced.clone());
@@ -461,7 +476,7 @@ impl OAuthConfig {
 }
 
 /// The sign-in of an app that acts for other people: it builds the authorization request, reads the redirect, trades the code for
-/// tokens and renews them. It needs no token and no `Client`. It is cheap to clone and safe to share between tasks.
+/// tokens, renews them and revokes them. It needs no token and no `Client`. It is cheap to clone and safe to share between tasks.
 #[derive(Clone)]
 pub struct OAuth {
     config: OAuthConfig,
@@ -497,6 +512,7 @@ impl OAuth {
             ("sign-in page", &config.authorization_endpoint),
             ("token endpoint", &config.token_endpoint),
             ("registration endpoint", &config.registration_endpoint),
+            ("revocation endpoint", &config.revocation_endpoint),
         ] {
             if let Some(endpoint) = endpoint.as_deref() {
                 require_https(what, endpoint)?;
@@ -694,10 +710,25 @@ impl OAuth {
         self.token(form, Some(refresh_token)).await
     }
 
-    async fn token(&self, mut form: Vec<(&str, &str)>, previous_refresh: Option<&str>) -> Result<TokenSet> {
-        let endpoint = self.config.token_endpoint.clone().unwrap_or_else(|| format!("{}/oauth/token", self.config.base_url));
+    /// Ends a token, as an app does when the person signs out. Give it the refresh token: that ends the whole grant, its access tokens
+    /// and open streams too. An access token ends alone, and the refresh token keeps working.
+    ///
+    /// A token that has expired, was already revoked or is not known is no error, so after an error that left no answer it is safe to
+    /// call again.
+    pub async fn revoke(&self, token: &str) -> Result<()> {
+        if token.is_empty() {
+            return Err(invalid("a revoke needs the token"));
+        }
+
+        let endpoint = self.config.revocation_endpoint.clone().unwrap_or_else(|| format!("{}/oauth/revoke", self.config.base_url));
+
+        self.respond(&endpoint, self.client_request(&endpoint, vec![("token", token)]), true).await.map(drop)
+    }
+
+    /// A form request that proves the client: to the token and to the revocation endpoint.
+    fn client_request<'a>(&'a self, endpoint: &str, mut form: Vec<(&'a str, &'a str)>) -> reqwest::RequestBuilder {
         let secret = self.config.client_secret.as_deref().unwrap_or_default();
-        let mut request = self.http.post(&endpoint);
+        let mut request = self.http.post(endpoint);
 
         match self.method {
             ClientAuthMethod::ClientSecretBasic => {
@@ -713,9 +744,13 @@ impl OAuth {
         }
 
         let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
-        let request = request.header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(body);
 
-        let answer: serde_json::Value = self.send(&endpoint, request).await?;
+        request.header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(body)
+    }
+
+    async fn token(&self, form: Vec<(&str, &str)>, previous_refresh: Option<&str>) -> Result<TokenSet> {
+        let endpoint = self.config.token_endpoint.clone().unwrap_or_else(|| format!("{}/oauth/token", self.config.base_url));
+        let answer: serde_json::Value = self.send(&endpoint, self.client_request(&endpoint, form)).await?;
         let refusal = |description: &str| Error::from(OAuthError { status: 200, ..OAuthError::local(OAuthError::BAD_RESPONSE, description) });
         let text = |name: &str| answer.get(name).and_then(serde_json::Value::as_str).filter(|text| !text.is_empty());
 
@@ -740,6 +775,14 @@ impl OAuth {
     /// Sends the request without a bearer token, follows no redirect, and reads an answer of 2xx as JSON and any other as an
     /// [`OAuthError`].
     async fn send<T: DeserializeOwned>(&self, target: &str, request: reqwest::RequestBuilder) -> Result<T> {
+        let (host, status, body) = self.respond(target, request, false).await?;
+
+        serde_json::from_slice(&body).map_err(|error| OAuthError { status, ..OAuthError::local(OAuthError::BAD_RESPONSE, format!("the answer of {host} is not the JSON expected (line {}, column {})", error.line(), error.column())) }.into())
+    }
+
+    /// The host, the status and the body of an answer of 2xx; any other is an [`OAuthError`]. With `status_only` the status is the whole
+    /// answer: the body of a 2xx is not read, so nothing in it is refused.
+    async fn respond(&self, target: &str, request: reqwest::RequestBuilder, status_only: bool) -> Result<(String, u16, Vec<u8>)> {
         let host = url::Url::parse(target)
             .ok()
             .and_then(|parsed| parsed.host_str().map(|host| parsed.port().map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"))))
@@ -754,6 +797,11 @@ impl OAuth {
 
         let mut response = request.send().await.map_err(transport)?;
         let status = response.status().as_u16();
+
+        if status_only && status < 300 {
+            return Ok((host, status, Vec::new()));
+        }
+
         let header = |name: reqwest::header::HeaderName| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
         let retry_after = header(reqwest::header::RETRY_AFTER).as_deref().and_then(crate::error::parse_retry_after);
         let challenge = header(reqwest::header::WWW_AUTHENTICATE);
@@ -794,7 +842,7 @@ impl OAuth {
             return Err(refusal.into());
         }
 
-        serde_json::from_slice(&body).map_err(|error| OAuthError { status, ..OAuthError::local(OAuthError::BAD_RESPONSE, format!("the answer of {host} is not the JSON expected (line {}, column {})", error.line(), error.column())) }.into())
+        Ok((host, status, body))
     }
 }
 
@@ -836,6 +884,9 @@ pub struct OAuthMetadata {
     /// The registration endpoint.
     #[serde(default, deserialize_with = "lenient")]
     pub registration_endpoint: String,
+    /// The revocation endpoint.
+    #[serde(default, deserialize_with = "lenient")]
+    pub revocation_endpoint: String,
     /// The scopes the server knows.
     #[serde(default, deserialize_with = "lenient")]
     pub scopes_supported: Vec<Scope>,
@@ -1361,7 +1412,7 @@ mod tests {
     #[test]
     fn the_scopes_and_the_defaults_are_the_ones_of_the_api() {
         let vectors = vectors();
-        let all = [Scope::ReadAccount, Scope::ReadTrading, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::WriteTradingLive, Scope::StreamMarket, Scope::StreamTrading];
+        let all = [Scope::ReadAccount, Scope::ReadTrading, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::WriteTradingLive, Scope::StreamMarket, Scope::StreamTrading, Scope::StreamEvents];
 
         assert_eq!(all.iter().map(|scope| scope.as_str().to_owned()).collect::<Vec<_>>(), strings(&vectors["scopes"]));
         assert_eq!(Scope::defaults().iter().map(Scope::to_string).collect::<Vec<_>>(), strings(&vectors["defaultScopes"]));
@@ -1631,6 +1682,7 @@ mod tests {
             OAuthConfig::new("a").authorization_endpoint("http://app.example/authorize"),
             OAuthConfig::new("a").token_endpoint("http://api.example/token"),
             OAuthConfig::new("a").registration_endpoint("http://api.example/register"),
+            OAuthConfig::new("a").revocation_endpoint("http://api.example/revoke"),
             OAuthConfig::new("a").with_metadata(&OAuthMetadata { token_endpoint: "http://api.example/token".to_owned(), ..OAuthMetadata::default() }),
         ];
 
@@ -1750,13 +1802,14 @@ mod tests {
 
     #[test]
     fn a_blank_field_of_the_discovery_document_keeps_the_endpoint_you_named() {
-        let named = OAuthConfig::new("a").token_endpoint("https://t.example/token").authorization_endpoint("https://t.example/authorize");
+        let named = OAuthConfig::new("a").token_endpoint("https://t.example/token").authorization_endpoint("https://t.example/authorize").revocation_endpoint("https://t.example/revoke");
         let blank = OAuthMetadata { token_endpoint: "  ".to_owned(), authorization_endpoint: String::new(), registration_endpoint: "https://t.example/register".to_owned(), ..OAuthMetadata::default() };
         let helpers = oauth(named.with_metadata(&blank));
 
         assert_eq!(helpers.config.token_endpoint.as_deref(), Some("https://t.example/token"));
         assert_eq!(helpers.config.authorization_endpoint.as_deref(), Some("https://t.example/authorize"));
         assert_eq!(helpers.config.registration_endpoint.as_deref(), Some("https://t.example/register"));
+        assert_eq!(helpers.config.revocation_endpoint.as_deref(), Some("https://t.example/revoke"));
     }
 
     #[test]

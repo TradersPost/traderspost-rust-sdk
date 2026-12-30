@@ -1,11 +1,11 @@
-//! Real-time quotes, orders and positions over WebSocket. Needs the `streaming` cargo feature.
+//! Real-time quotes, bars, orders, positions and app events over WebSocket. Needs the `streaming` cargo feature.
 //!
 //! ```toml
 //! traderspost = { version = "0.4", features = ["streaming"] }
 //! ```
 //!
-//! A stream is one socket on one of the two endpoints ([`Endpoint::Market`] for quotes, [`Endpoint::Trading`] for orders and
-//! positions). It is a `futures::Stream` of [`Event`]s: the typed [`Message`]s of the server, and a note each time the client
+//! A stream is one socket on one of the endpoints ([`Endpoint::Market`] for quotes and bars, [`Endpoint::Trading`] for orders
+//! and positions, [`Endpoint::Events`] for the app events of your account). It is a `futures::Stream` of [`Event`]s: the typed [`Message`]s of the server, and a note each time the client
 //! reconnects. The client does the rest by itself:
 //!
 //! - **A new session for every connection**, because a ticket works once. The ticket goes in `Authorization: Bearer`, with the
@@ -57,12 +57,18 @@
 //!
 //! Open one stream on each endpoint to follow quotes and orders; they drop and return independently.
 //!
-//! # Paper accounts carry quotes only
+//! # App events
+//!
+//! [`Endpoint::Events`] with [`Subscription::app_events`] carries what happens on your TradersPost account, such as signals and
+//! trades, as [`Message::AppEvent`]. The token needs the `stream:events` scope. Missed events are not replayed: read the current
+//! state from REST after every connect, and drop a repeat by its `event_id`.
+//!
+//! # Paper accounts carry quotes and bars only
 //!
 //! A TradersPost Paper account is an account like any other in the session, with the `quotes` channel only: its quotes arrive
 //! tagged with its `connection_account_id`, for `accounts` `"all"` or when you name it. A token whose only streamable account is a Paper
 //! account gets a market-only session, with no trading endpoint. Orders and positions need a broker account that streams (a broker's
-//! own paper account, Alpaca Paper for instance): naming a Paper account for them is refused with `insufficient_scope`, and without such
+//! own paper account, Alpaca Paper for instance): naming a Paper account for them is refused with `validation_failed`, and without such
 //! an account `Endpoint::Trading` ends with [`StreamError::Session`] wrapping [`Error::Config`](crate::Error::Config) ("the session has
 //! no trading endpoint"). A token with only `stream:trading` and no account that streams orders gets `422 no_streamable_accounts`
 //! (`Error::code()`). Poll `connection_accounts().get_broker_account` and the orders and positions of a TradersPost Paper account over

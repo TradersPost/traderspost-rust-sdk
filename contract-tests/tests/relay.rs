@@ -25,7 +25,7 @@ async fn what_the_stream_reads_serializes_back_to_the_wire_json() {
     peer.hello();
     peer.command("subscribe").await;
 
-    let position = json!({ "symbol": "AAPL", "asset_class": "us_equity", "side": "long", "quantity": "5", "average_entry_price": "100", "unrealized_pl": "0", "market_value": "500" });
+    let position = json!({ "symbol": "AAPL", "asset_class": "us_equity", "side": "long", "quantity": "5", "average_entry_price": "100", "unrealized_pl": "0", "market_value": "500", "cost_basis": "500", "lastday_price": "100", "unrealized_intraday_pl": "0", "value_currency": "USD", "point_value": "1", "min_move": "0.01", "asset_id": "AAPL", "ticker_id": "ticker-1" });
     let sent = vec![
         with(json!({ "type": "snapshot", "ts": "2026-01-02T15:04:06Z", "subscription_id": "sub_2", "stream": "positions", "seq": 4, "as_of": "2026-01-02T15:04:06Z", "reason": "subscribe", "part": 1, "parts": 2, "data": [position] })),
         with(json!({ "type": "position", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_2"], "stream": "positions", "seq": 5, "data": { "symbol": "AAPL", "side": "short", "quantity": "-5", "closed": false } })),

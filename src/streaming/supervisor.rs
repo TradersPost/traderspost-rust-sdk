@@ -109,18 +109,21 @@ pub(crate) struct ApiSessions(pub(crate) Client);
 
 /// The ticket of `endpoint` in a session, or the reason the session has none. The session answers an endpoint only for a scope the
 /// token has, and a `trading` endpoint only when an account carries orders and positions; a token of `stream:market` alone, or one whose
-/// only account is a TradersPost Paper account (quotes only), gets a market endpoint and no trading endpoint.
+/// only account is a TradersPost Paper account (quotes only), gets a market endpoint and no trading endpoint. The `events` endpoint
+/// needs the `stream:events` scope and no account.
 fn ticket_of(client: &Client, endpoint: Endpoint, session: models::StreamingSession) -> Result<Ticket, Error> {
     let found = match endpoint {
         Endpoint::Market => session.endpoints.market,
         Endpoint::Trading => session.endpoints.trading,
+        Endpoint::Events => session.endpoints.events,
     };
 
     match found {
         Some(found) => Ok(Ticket { url: client.gateway_address(&found.url)?, ticket: found.ticket, subprotocol: session.subprotocol }),
         None => Err(Error::Config(match endpoint {
             Endpoint::Market => "the session has no market endpoint: the token needs the stream:market scope".to_owned(),
-            Endpoint::Trading => "the session has no trading endpoint: the token lacks the stream:trading scope, or none of its accounts carries orders and positions (TradersPost Paper carries quotes only; a broker's own paper account streams orders), so poll them over REST".to_owned(),
+            Endpoint::Trading => "the session has no trading endpoint: the token lacks the stream:trading scope, or none of its accounts carries orders and positions (TradersPost Paper carries quotes and bars only; a broker's own paper account streams orders), so poll them over REST".to_owned(),
+            Endpoint::Events => "the session has no events endpoint: the token needs the stream:events scope".to_owned(),
         })),
     }
 }
@@ -1083,6 +1086,63 @@ mod tests {
         assert_eq!(gateway.sessions_opened(), 0, "it did not reconnect");
     }
 
+    /// Sessions that answer what `POST /v1/streaming/sessions` answers, read the way the API's are.
+    struct EventsSessions(Client);
+
+    #[async_trait::async_trait]
+    impl super::SessionSource for EventsSessions {
+        async fn open(&self, endpoint: Endpoint) -> Result<super::Ticket, Error> {
+            let session = serde_json::from_value(json!({
+                "subprotocol": "traderspost.v1",
+                "endpoints": { "events": { "url": "wss://api.traderspost.io/stream/events", "ticket": "t-events", "expires_at": "2026-01-02T15:05:00Z" } },
+                "accounts": [],
+                "limits": { "max_connections": 2, "max_subscriptions": 25, "max_symbols": 0, "max_message_bytes": 16384 }
+            }))
+            .unwrap();
+
+            super::ticket_of(&self.0, endpoint, session)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_events_stream_connects_with_the_events_ticket_and_yields_the_event() {
+        let client = Client::builder().token("test-token").build().unwrap();
+        let gateway = FakeGateway::new();
+        let mut handle = gateway
+            .apply(client.stream(Endpoint::Events))
+            .session_source(EventsSessions(client.clone()))
+            .subscribe(Subscription::app_events())
+            .connect()
+            .unwrap();
+        let mut server = gateway.peer().await;
+
+        assert_eq!(server.request().url, "wss://api.traderspost.io/stream/events");
+        assert_eq!(server.request().ticket, "t-events");
+
+        server.hello();
+        assert_eq!(server.command("subscribe").await["channels"], json!(["signals", "trades"]));
+        server.send(&json!({
+            "type": "signal", "stream": "signals", "event": "created", "event_id": "e-1", "account_id": "a-1",
+            "occurred_at": "2026-01-02T15:04:05Z", "data": { "id": "signal-1", "webhook_id": "webhook-1" }
+        }));
+
+        loop {
+            if let Some(Ok(Event::Message(Message::AppEvent(event)))) = handle.next().await {
+                assert_eq!(event.event_id, "e-1");
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_with_no_events_endpoint_says_which_scope_it_needs() {
+        let client = Client::builder().token("test-token").build().unwrap();
+
+        let error = super::ticket_of(&client, Endpoint::Events, market_only_session()).unwrap_err();
+
+        assert!(error.to_string().contains("stream:events"), "{error}");
+    }
+
     fn stream(gateway: &FakeGateway) -> StreamHandle {
         let client = Client::builder().token("test-token").build().unwrap();
 
@@ -1993,7 +2053,7 @@ mod tests {
             let written = Instant::now();
 
             for _ in 0..100 {
-                server.send_text(r#"{"type":"quote","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com"},"ts":"2026-12-20T13:03:38.175Z"}"#);
+                server.send_text(r#"{"type":"quote","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com","point_value":"1","min_move":"0.01","base_min_move":null,"account_conversion":null},"ts":"2026-12-20T13:03:38.175Z"}"#);
             }
 
             let mut quotes = 0;
@@ -2020,7 +2080,7 @@ mod tests {
             server.command("subscribe").await;
         }
 
-        server.send_text(r#"{"type":"quote","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com"},"ts":"2026-12-20T13:03:38.175Z"}"#);
+        server.send_text(r#"{"type":"quote","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com","point_value":"1","min_move":"0.01","base_min_move":null,"account_conversion":null},"ts":"2026-12-20T13:03:38.175Z"}"#);
 
         loop {
             if let Some(Ok(Event::Message(Message::Quote(_)))) = handle.next().await {

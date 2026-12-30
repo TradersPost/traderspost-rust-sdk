@@ -8,7 +8,7 @@ read and change your account, strategies, subscriptions, orders and positions fr
 | Package | crate `traderspost` (`use traderspost::Client;`) |
 | Requires | Rust 1.89 or newer |
 | API | `https://api.traderspost.io`, version 1 (`/v1`) |
-| Status | **Preview.** Version 0.5.0 is published to crates.io. |
+| Status | **Preview.** Version 0.6.0 is published to crates.io. |
 
 ## Install
 
@@ -18,7 +18,7 @@ cargo add tokio --features macros,rt-multi-thread
 ```
 
 The `streaming` feature is for [real-time streams](#streaming): leave it out if you only call the REST API. The second line is what a program
-with `#[tokio::main]` needs. Or name `traderspost = "0.5.0"` in `Cargo.toml`. The code says `use traderspost::Client;`.
+with `#[tokio::main]` needs. Or name `traderspost = "0.6.0"` in `Cargo.toml`. The code says `use traderspost::Client;`.
 
 The client is async and needs a runtime such as [Tokio](https://tokio.rs) to run. Real-time [streaming](#streaming) is the optional cargo feature `streaming`; the TLS library and the minimum Rust version are under [Configuration](#configuration).
 
@@ -53,7 +53,7 @@ token for [Authentication](#authentication): the account of the person who appro
    `http` is accepted only for `localhost`, `127.0.0.1` and `[::1]`.
 2. **Build the authorization request** with `oauth.new_authorization_request(redirect_uri, &scopes, None, None)`: the address to send the person to, the redirect address you
    registered, and the scopes you ask for (`Scope` and `Scope::defaults()`; leave them out and the request names none, which the API reads as the
-   two read scopes only; the helpers' default set, which you pass yourself, is read, configuration, paper trading and the two streams,
+   two read scopes only; the helpers' default set, which you pass yourself, is read, configuration, paper trading and the market and trading streams,
    never live trading). It returns `url`, `state` and `code_verifier`. Keep the state and the
    code verifier on your server, in the person's session, **never in the address or the browser**.
 3. **Send the person to the address.** They sign in to TradersPost and approve or refuse.
@@ -77,6 +77,9 @@ token for [Authentication](#authentication): the account of the person who appro
    if those have expired. It stores them **without** the refresh token before it sends it, so none is there to be sent twice, and stores
    the new tokens before it lets the lock go. If the renewal fails, it puts the old token back and never sends it again itself: another
    program, or a restart, may try it once. A program that finds no refresh token signs the person in again.
+8. **Sign the person out** with `oauth.revoke(token).await` and the refresh token: it ends the whole grant, its access tokens and open streams
+   too. Then forget the stored tokens. Given an access token it ends only that one. A token that has expired or was already revoked is no
+   error, so a call that ended without an answer is safe to send again. It cancels no order and closes no position.
 
 The tokens come back as `TokenSet`. The SDK does not store them, does not renew them by itself and does not listen for the
 redirect: your app does, in the way its kind of app does it (a web page, a command line tool on a loopback address, a private-use
@@ -373,7 +376,7 @@ async fn main() -> Result<(), traderspost::Error> {
 [`examples/src/stream-quotes.rs`](examples/src/stream-quotes.rs) streams quotes.
 [`examples/src/stream-orders.rs`](examples/src/stream-orders.rs) streams orders and positions.
 
-The quick start reads from the REST API, so it works with any token. The [streaming](#streaming) example's quotes work with any account, a TradersPost Paper account included; its orders and positions need a broker account that streams them (a Paper account carries quotes only).
+The quick start reads from the REST API, so it works with any token. The [streaming](#streaming) example's quotes work with any account, a TradersPost Paper account included; its orders and positions need a broker account that streams them (a Paper account carries quotes and bars only).
 
 ## The client
 
@@ -764,31 +767,33 @@ input.limit_price = Some("189.50".parse::<Decimal>()?.into());
 
 ## Streaming
 
-Streaming gives you real-time **quotes, orders and positions** over WebSockets, as typed messages. It speaks the protocol of the
+Streaming gives you real-time **quotes, candlestick bars, orders, positions and app events** (such as signals and trades) over WebSockets, as typed
+messages. It speaks the protocol of the
 [streaming guide](https://docs.traderspost.io/docs/developer-resources/public-api-streaming), and a stream only reads: it never places,
 changes or cancels an order. Decimals are strings, as everywhere in the SDK.
 
-The API has two endpoints, one for market data and one for trading, and the token needs the scope of each one you use:
+The API has three endpoints, for market data, trading and app events, and the token needs the scope of each one you use:
 
 | Endpoint | Carries | Scope |
 |---|---|---|
-| market | `quotes` | `stream:market` |
+| market | `quotes` and `bars` | `stream:market` |
 | trading | `orders` and `positions` | `stream:trading` |
+| events | app events, such as `signals` and `trades` | `stream:events` |
 
 A **session** (`POST /v1/streaming/sessions`) lists the endpoints your token may use with one single-use **ticket** for each, the
 `accounts` it can carry (with the `channels` each may receive) and the `limits` of your plan. The SDK opens a session for every connection,
-connects each socket with its ticket, subscribes, and opens only the sockets your subscriptions need: quotes use the market endpoint,
-orders and positions the trading endpoint. A plan allows a few connections for each endpoint (the `limits` of the session say how many), and
+connects each socket with its ticket, subscribes, and opens only the sockets your subscriptions need: quotes and bars use the market endpoint,
+orders and positions the trading endpoint, app events the events endpoint. A plan allows a few connections for each endpoint (the `limits` of the session say how many), and
 a newer connection beyond that closes the oldest with `4409`.
 
 Real-time streams need the `streaming` cargo feature, which adds the WebSocket library (`tokio-tungstenite`) and nothing else:
 
 ```toml
 [dependencies]
-traderspost = { version = "0.5.0", features = ["streaming"] }
+traderspost = { version = "0.6.0", features = ["streaming"] }
 ```
 
-`client.stream(Endpoint::Market)` is a stream of quotes and `client.stream(Endpoint::Trading)` one of orders and positions. Add what you want with `subscribe(..)`, then `connect()` inside a Tokio runtime. The stream is a `futures::Stream` of `Result<Event, StreamError>`: read it with `next().await` (or `StreamExt`).
+`client.stream(Endpoint::Market)` is a stream of quotes and bars and `client.stream(Endpoint::Trading)` one of orders and positions. Add what you want with `subscribe(..)`, then `connect()` inside a Tokio runtime. The stream is a `futures::Stream` of `Result<Event, StreamError>`: read it with `next().await` (or `StreamExt`).
 
 ```rust
 use traderspost::streaming::{Endpoint, Event, Message, Subscription};
@@ -859,9 +864,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+`client.stream(Endpoint::Events)` is a stream of the app events of your TradersPost account: signals and trades. The token needs the `stream:events` scope, which the default OAuth scopes leave out. `Subscription::app_events()` asks for `signals` and `trades`; `app_events_on([..])` names the channels. Missed events are not replayed, so read the current state from REST after connecting, and drop a repeat by its `event_id`:
+
+```rust
+use std::collections::HashSet;
+use traderspost::streaming::{Endpoint, Event, Message, Subscription};
+
+let mut events = client.stream(Endpoint::Events).subscribe(Subscription::app_events()).connect()?;
+let mut seen = HashSet::new();
+
+while let Some(event) = events.next().await {
+    if let Event::Message(Message::AppEvent(app_event)) = event? {
+        if seen.insert(app_event.event_id.clone()) {
+            println!("{} {} {:?}", app_event.kind, app_event.event, app_event.data.get("id"));
+        }
+    }
+}
+```
+
 To read both in one task, `select!` over the two streams (`tokio::select! { Some(event) = quotes.next() => .., Some(event) = trading.next() => .. }`).
 
-An `Event` is a `Message` of the server (`Quote`, `Order`, `Position`, `Snapshot`, `AccountStatus`, `Hello`, `Goodbye`, ...) or a note that the client is reconnecting (`Event::Reconnecting { attempt, delay, reason, error }`). `Message` and every enum in it are `#[non_exhaustive]`: keep a `_` arm. A message type this version does not know, or cannot read, is `Message::Unrecognized(json)` with the JSON as it came, so a new server message never stops a stream, and an unknown enum value is `Unrecognized(raw)`. A frame that repeats a JSON key of a type it reads (two `symbol` in one quote) is unreadable too, because which value is meant is not for the SDK to guess: it is `Unrecognized`, with the last value of the repeated key. The ticket goes in the `Authorization` header with the subprotocol `traderspost.v1`.
+An `Event` is a `Message` of the server (`Quote`, `Bar`, `Order`, `Position`, `Snapshot`, `AccountStatus`, `Hello`, `Goodbye`, ...) or a note that the client is reconnecting (`Event::Reconnecting { attempt, delay, reason, error }`). `Message` and every enum in it are `#[non_exhaustive]`: keep a `_` arm. A message type this version does not know, or cannot read, is `Message::Unrecognized(json)` with the JSON as it came, so a new server message never stops a stream, and an unknown enum value is `Unrecognized(raw)`. A frame that repeats a JSON key of a type it reads (two `symbol` in one quote) is unreadable too, because which value is meant is not for the SDK to guess: it is `Unrecognized`, with the last value of the repeated key. The ticket goes in the `Authorization` header with the subprotocol `traderspost.v1`.
 
 ### Subscriptions
 
@@ -873,17 +896,30 @@ A subscription names what to watch:
 - `sources` are TradersPost's own market data feeds (`massive`, `traderspost`: the `hello` lists them) for `quotes`. They are not accounts,
   they need no account at all, and naming only `sources` leaves `accounts` out.
 
+- App events take only their channels: an event belongs to your TradersPost account, not to a broker connection, so there are no
+  accounts or symbols.
+
 Every subscription is sent again after each reconnect, so you subscribe once. A subscription over the limits of your plan is refused.
 
 The gateway limits how fast commands may arrive, so the SDK paces what it sends: more than 15 subscriptions take a moment to start (100
 take about 11 seconds), and so they do again after a reconnect. Those already accepted deliver meanwhile.
 
-`Subscription::quotes(["AAPL"]).min_interval_ms(250).sources([..])` and `Subscription::orders_and_positions()` build one. Add and drop subscriptions of a running stream with `stream.control()` (`subscribe`, `unsubscribe`, `modify_symbols`, `resync`, `set_visible`); the control can be cloned and sent to other tasks.
+`Subscription::quotes(["AAPL"]).min_interval_ms(250).sources([..])`, `Subscription::bars(["AAPL"], BarTimeframe::Variant5m).session(BarSessionChoice::Extended)` (both enums are in `traderspost::models`) and `Subscription::orders_and_positions()` build one. Bars and quotes are separate subscriptions of the same stream. Add and drop subscriptions of a running stream with `stream.control()` (`subscribe`, `unsubscribe`, `modify_symbols`, `resync`, `set_visible`); the control can be cloned and sent to other tasks.
+
+### App events
+
+The events endpoint tells you what happens on your account: `signals` as they are received and `trades` as they are done.
+Name the `analytics` channel to hear when your saved Analytics results change. The token needs `stream:events`, which is not among the scopes an OAuth sign-in asks for by default: ask for it. An event names what happened (`type`,
+`event`) and carries the ids to read it with in `data`. New kinds of event and new `event` values are added over time, so pass through or
+ignore what you do not know.
+
+There is no `seq`, snapshot or replay. An event that happens while you are not connected is not sent later: after every connect and
+reconnect, read what you need from the REST API. Now and then an event arrives twice: drop a repeat by its `event_id`.
 
 ### TradersPost Paper accounts
 
-A TradersPost Paper account is an account like any other, and it **streams quotes only**: its `channels` are `["quotes"]`, there is no
-orders or positions stream for it, and naming it for them is refused by the gateway with `insufficient_scope`. A token whose only streamable
+A TradersPost Paper account is an account like any other, and it **streams market data only**: its `channels` are `quotes` and, where its
+market data has them, `bars`, there is no orders or positions stream for it, and naming it for them is refused by the gateway with `validation_failed`. A token whose only streamable
 account is a Paper account (with `stream:market`) therefore gets a **market-only session**: the market endpoint, no trading endpoint. Its
 quotes arrive tagged with the Paper account's id, for `accounts` `"all"` or for its id. `sources` stay available to name TradersPost's own
 feeds. For orders and positions, stream a broker account that carries them (a broker's own paper account works), or poll the REST API
@@ -893,6 +929,46 @@ A subscription to orders or positions on a session with no trading endpoint (the
 carries orders and positions) is never retried: the stream ends at once, without connecting, with an error that says the session has no
 trading endpoint. A token with only `stream:trading` and no account that streams orders or positions has no session at all: the API
 answers `422` `no_streamable_accounts`.
+
+### Live bars
+
+A chart needs the bars there are and the ones that come. Read the first with a `list` of the bars resource, stream the second, and take both
+from the same account or source: the bars of two sources differ.
+
+```rust
+use std::collections::BTreeMap;
+use traderspost::models::BarTimeframe;
+use traderspost::streaming::{Endpoint, Event, Message, Subscription};
+
+let mut chart = BTreeMap::new();
+let bars = Subscription::bars(["BTC-USD"], BarTimeframe::Variant5m).accounts(["account-id"]);
+let mut stream = client.stream(Endpoint::Market).subscribe(bars).connect()?;
+
+while let Some(event) = stream.next().await {
+    match event? {
+        // The first connection, and every reconnect: the live bars that arrive meanwhile wait in the queue of the stream.
+        Event::Message(Message::Subscribed(_)) => {
+            let history = client.bars().list("account-id", "BTC-USD", BarTimeframe::Variant5m).send().await?;
+            chart.extend(history.data.into_iter().map(|bar| (bar.time.clone(), bar)));
+        }
+        Event::Message(Message::Bar(event)) => {
+            chart.insert(event.data.bar.time.clone(), event.data.bar); // forming, then `event.data.closed`
+        }
+        _ => {}
+    }
+}
+```
+
+A `Message::Bar` holds a `BarEvent`, and its `data` is a `StreamBar`: the `Bar` of `client.bars().list(..)` in `bar`, beside `symbol`, `timeframe`, `session` and `closed`.
+
+- Each message carries the whole bar. Replace the one you hold with the same `time`. `closed` is false while the bar is forming.
+- A closed bar can be sent again when the broker corrects it, and a bar of a quiet minute can arrive closed after the next one began. So
+  place bars by `time`.
+- `volume` is null where the source counts none (forex), and can be while a bar is forming.
+- To leave no hole, subscribe first and hold what arrives, then read the history, then merge by `time` and let the live bar win. Do the same
+  after a reconnect, from your last closed bar: missed bars are not sent again.
+- The connection to the broker or the feed can drop while yours stays up. Then no reconnect tells you: an `account.status` (or
+  `source.status`) for the channel `bars` says `reconnecting`, and later `open`. Read the history again when it is `open` again.
 
 The same quotes subscription works on a market-only session, and each quote is tagged with the Paper account's id (`quote.source.connection_account_id`). Take TradersPost's own market data feeds by name with `sources` (the ids are in `hello.sources`: `massive`, `traderspost`); naming only sources leaves `accounts` out of the subscribe:
 
@@ -922,7 +998,7 @@ You read messages; the stream does the rest, for each socket on its own:
 
 Delivery is at most once and there is no replay. After every reconnect the trading stream begins with new **snapshots** of orders and
 positions: replace what you hold with a snapshot, do not merge it (a large state arrives in chunks that share a `seq`). Quotes have no
-snapshots: the next quote replaces the last. Each order and position event carries a `seq` that rises by one for each account and stream,
+snapshots: the next quote replaces the last. Bars have none either: read the ones you missed again. Each order and position event carries a `seq` that rises by one for each account and stream,
 so a `seq` that skips means you missed something: ask for new snapshots.
 
 `Event::Reconnecting { attempt, delay, reason, error }`: `error` is why the session could not be opened, when that is what failed (a failing token provider's own error is its `source`), and `attempt` counts from 1 since the last connection that stayed up, so attempt 1 is the first reconnect. Add `stream.control().resync(..)` to ask for new snapshots after a gap in `seq`. A reconnect is one session request (a 429 or 503 waits its `Retry-After` first). A session renewal that fails is reported as `Event::RenewalFailed { reason }` and not asked again, unless it was your token provider that failed (that is asked again after the back-off): the socket ends with its session and the reconnect opens the next.
@@ -934,7 +1010,7 @@ so a `seq` that skips means you missed something: ask for new snapshots.
 | `4403` | access removed (a revoked token, a lost scope) | stops with an error, no retry |
 | `4400` | protocol error | stops with an error, no retry |
 | `4410` | idle: nothing subscribed, or no ping answered | reconnects while you have a subscription there; otherwise ends that endpoint (a new subscribe opens it again, unless it was the last one and the stream has ended) |
-| `4409` | a newer connection of yours replaced this one | stops with an error (both endpoints, when one stream carries both), unless you ask to reconnect: two programs that share a token would otherwise replace each other for ever |
+| `4409` | a newer connection of yours replaced this one | stops with an error (every endpoint, when one stream carries several), unless you ask to reconnect: two programs that share a token would otherwise replace each other for ever |
 | any other (`1006`, `4401`, `4408`, `4429`, `4500`, `4503`, `4509`...) | the connection ended | reconnects with the back-off, new session |
 
 A session the API refuses with any 4xx but 408 and 429 (a revoked token, a missing scope, streaming not enabled, no streamable account),
@@ -955,10 +1031,11 @@ After `access.changed` takes an account away, the stream goes on with the accoun
 
 Quotes are conflated by design: you get the latest quote of a symbol, not every tick (ticks of one symbol within about 16 ms arrive as the
 latest, and `min_interval_ms` paces them further). Between the socket and your code there is a bounded queue of 256 messages.
-Orders, positions and snapshots are never dropped silently. A reader that stays far behind is handled by the server, which sends only the latest quote
+Orders, positions, snapshots and closed bars are never dropped silently; an unread forming bar is only ever replaced by a newer state of the same
+bar. A reader that stays far behind is handled by the server, which sends only the latest quote
 of each symbol and, at a backlog of about 2 MiB, closes the socket with `4509`; the stream reconnects and the snapshots bring you up to date.
 
-Events wait in a queue of 256 (`queue_capacity(..)`). When it is full the client stops reading the socket until you read: nothing is dropped.
+Events wait in a queue of 256 (`queue_capacity(..)`). When it is full the client stops reading the socket until you read: nothing is dropped, so you read every bar and every quote in the order they came.
 
 ### Closing
 
@@ -1021,7 +1098,7 @@ async fn the_code_reads_a_quote() -> Result<(), Box<dyn std::error::Error>> {
     server.send(&json!({
         "type": "quote", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"],
         "source": { "connection_account_id": "acc-1", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca" },
-        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": null, "status": "realtime", "source": null }
+        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": null, "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null }
     }));
 
     while let Some(event) = quotes.next().await {
@@ -1037,7 +1114,7 @@ async fn the_code_reads_a_quote() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Relaying messages
 
-Every `Message` implements `serde::Serialize` and writes the JSON of the protocol, `type` included, so an application that forwards a stream to its own clients (a WebSocket of an axum server, a broadcast channel) does not convert anything: `serde_json::to_string(&message)`. `message.kind()` answers the `type` (`quote`, `order`, `account.status`, ...). The types stay `#[non_exhaustive]`, and what this version does not know is `Message::Unrecognized(json)`, forwarded as it came.
+Every `Message` implements `serde::Serialize` and writes the JSON of the protocol, `type` included, so an application that forwards a stream to its own clients (a WebSocket of an axum server, a broadcast channel) does not convert anything: `serde_json::to_string(&message)`. `message.kind()` answers the `type` (`quote`, `bar`, `order`, `account.status`, ...). The types stay `#[non_exhaustive]`, and what this version does not know is `Message::Unrecognized(json)`, forwarded as it came.
 
 A **snapshot** is the full state of the orders or the positions of one account, sent when you subscribe, after a reconnect and after a `resync`. A large state comes in chunks:
 
@@ -1154,9 +1231,9 @@ To test against the real API, use a TradersPost Paper account and a token made w
 The SDK follows [semantic versioning](https://semver.org): a patch release never changes the API. While it is in preview (`0.x`) a
 minor version may change the API, so pin the minor version you use; every release is listed in the releases of the repository.
 
-The API it talks to is versioned in the path (`/v1`), and a new version of this SDK never changes what `/v1` does. `/v1` changes only
-in ways that keep working code working: a new member in an answer and a new value of an enumeration are not breaking changes, so the SDK
-reads them instead of failing.
+The API it talks to is served under `/v1` and is **pre-stable** while its version starts with `0`: a new version of the API can break
+a client, and a new SDK version follows it. A new member in an answer and a new value of an enumeration are never breaking changes: the
+SDK reads them instead of failing.
 
 An enum answers `Unrecognized(raw)` for a value this version does not know, and sends the raw value back as it is. The error enums are `#[non_exhaustive]`: keep a wildcard arm.
 

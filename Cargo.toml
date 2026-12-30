@@ -1,6 +1,6 @@
 [package]
 name = "traderspost"
-version = "0.5.0"
+version = "0.6.0"
 authors = ["support@traderspost.io"]
 description = "The TradersPost API client for Rust."
 license = "Apache-2.0"
@@ -40,7 +40,7 @@ rustls-native-certs = { version = "^0.8", optional = true }
 default = ["native-tls"]
 native-tls = ["reqwest/native-tls", "tokio-tungstenite?/native-tls", "dep:native-tls", "dep:rustls-pki-types"]
 rustls = ["reqwest/rustls", "tokio-tungstenite?/rustls-tls-native-roots", "dep:rustls", "dep:rustls-native-certs"]
-# Real-time quotes, orders and positions over WebSocket: `traderspost::streaming`.
+# Real-time quotes, bars, orders and positions over WebSocket: `traderspost::streaming`.
 streaming = ["dep:tokio-tungstenite", "tokio/sync", "tokio/macros", "tokio/net"]
 # A fake gateway to test code that reads a stream with no network: `traderspost::streaming::testing`.
 testing = ["streaming"]

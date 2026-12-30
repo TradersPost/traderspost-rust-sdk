@@ -55,6 +55,11 @@ fn facts_of(message: &Message) -> Value {
             "quantity": position.data.quantity, "average_entry_price": position.data.average_entry_price,
         }),
         Message::Quote(quote) => json!({"type": "quote", "symbol": quote.data.symbol, "bid": quote.data.bid, "ask": quote.data.ask, "broker_slug": quote.source.broker_slug}),
+        Message::Bar(bar) => json!({
+            "type": "bar", "symbol": bar.data.symbol, "timeframe": text!(bar.data.timeframe), "session": text!(bar.data.session), "time": bar.data.bar.time,
+            "open": bar.data.bar.open, "high": bar.data.bar.high, "low": bar.data.bar.low, "close": bar.data.bar.close, "volume": bar.data.bar.volume,
+            "closed": bar.data.closed, "broker_slug": bar.source.broker_slug,
+        }),
         Message::AccountStatus(status) => json!({"type": "account.status", "state": text!(status.state), "channel": text!(status.channel)}),
         Message::Error(error) => json!({"type": "error", "code": error.code, "message": error.message}),
         other => panic!("a real frame was read as {other:?}"),
