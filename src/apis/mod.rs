@@ -126,15 +126,18 @@ impl From<&str> for ContentType {
 }
 
 pub mod account;
+pub mod analytics;
 pub mod bars;
 pub mod brokers;
 pub mod connection_accounts;
 pub mod connections;
+pub mod market;
 pub mod options;
 pub mod orders;
 pub mod positions;
 pub mod quotes;
 pub mod signals;
+pub mod stocks;
 pub mod strategies;
 pub mod streaming;
 pub mod subscriptions;

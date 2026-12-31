@@ -42,25 +42,32 @@ fn facts_of(message: &Message) -> Value {
                 other => panic!("a snapshot was read as {other:?}"),
             };
             json!({
-                "type": "snapshot", "stream": snapshot.stream(), "seq": snapshot.seq, "reason": text!(snapshot.reason), "part": snapshot.part,
+                "type": "snapshot", "channel": text!(snapshot.channel), "seq": snapshot.seq, "reason": text!(snapshot.reason), "part": snapshot.part,
                 "parts": snapshot.parts, "items": items, "symbol": symbol,
             })
         }
         Message::Order(order) => json!({
-            "type": "order", "event": text!(order.event), "seq": order.seq, "id": order.data.id, "status": text!(order.data.status), "symbol": order.data.symbol,
-            "quantity": order.data.quantity, "filled_quantity": order.data.filled_quantity, "fill_price": order.fill.as_ref().map(|fill| fill.price.clone()),
+            "type": "order", "event": text!(order.event), "seq": order.seq, "id": order.data.order.id, "status": text!(order.data.order.status), "symbol": order.data.order.symbol,
+            "quantity": order.data.order.quantity, "filled_quantity": order.data.order.filled_quantity,
+            "fill_price": order.data.fill.as_ref().map(|fill| fill.price.clone()), "occurred_at": order.occurred_at,
         }),
         Message::Position(position) => json!({
-            "type": "position", "seq": position.seq, "symbol": position.data.symbol, "side": text!(position.data.side), "closed": position.data.closed,
-            "quantity": position.data.quantity, "average_entry_price": position.data.average_entry_price,
+            "type": "position", "seq": position.seq, "symbol": position.data.position.symbol, "side": text!(position.data.position.side), "closed": position.data.position.closed,
+            "quantity": position.data.position.quantity, "average_entry_price": position.data.position.average_entry_price,
         }),
-        Message::Quote(quote) => json!({"type": "quote", "symbol": quote.data.symbol, "bid": quote.data.bid, "ask": quote.data.ask, "broker_slug": quote.source.broker_slug}),
+        Message::Quote(quote) => json!({
+            "type": "quote", "symbol": quote.data.quote.symbol, "bid": quote.data.quote.bid, "ask": quote.data.quote.ask, "broker_slug": quote.context.broker_slug,
+            "occurred_at": quote.occurred_at,
+        }),
         Message::Bar(bar) => json!({
-            "type": "bar", "symbol": bar.data.symbol, "timeframe": text!(bar.data.timeframe), "session": text!(bar.data.session), "time": bar.data.bar.time,
-            "open": bar.data.bar.open, "high": bar.data.bar.high, "low": bar.data.bar.low, "close": bar.data.bar.close, "volume": bar.data.bar.volume,
-            "closed": bar.data.closed, "broker_slug": bar.source.broker_slug,
+            "type": "bar", "symbol": bar.data.bar.symbol, "timeframe": text!(bar.data.bar.timeframe), "session": text!(bar.data.bar.session), "time": bar.data.bar.bar.time,
+            "open": bar.data.bar.bar.open, "high": bar.data.bar.bar.high, "low": bar.data.bar.bar.low, "close": bar.data.bar.bar.close, "volume": bar.data.bar.bar.volume,
+            "closed": bar.data.bar.closed, "broker_slug": bar.context.broker_slug,
         }),
-        Message::AccountStatus(status) => json!({"type": "account.status", "state": text!(status.state), "channel": text!(status.channel)}),
+        Message::Status(status) => json!({
+            "type": "status", "state": text!(status.data.status.state), "reason": status.data.status.reason, "channel": text!(status.channel),
+            "connection_account_id": status.context.connection_account_id, "occurred_at": status.occurred_at,
+        }),
         Message::Error(error) => json!({"type": "error", "code": error.code, "message": error.message}),
         other => panic!("a real frame was read as {other:?}"),
     }

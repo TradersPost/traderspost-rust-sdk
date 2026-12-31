@@ -10,7 +10,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     while let Some(event) = quotes.next().await {
         match event {
-            Ok(Event::Message(Message::Quote(quote))) => println!("{} {}", quote.data.symbol, quote.data.last.as_deref().unwrap_or("-")),
+            Ok(Event::Message(Message::Quote(quote))) => println!("{} {}", quote.data.quote.symbol, quote.data.quote.last.as_deref().unwrap_or("-")),
             Ok(Event::Reconnecting { reason, .. }) => eprintln!("reconnecting: {reason}"),
             Ok(_) => {}
             // The stream ends by itself only for an error that asking again cannot fix (a revoked token, a missing scope).

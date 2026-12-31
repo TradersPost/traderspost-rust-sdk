@@ -39,11 +39,14 @@ pub struct Broker {
     /// The asset classes the broker can trade.
     #[serde(rename = "asset_classes")]
     pub asset_classes: Vec<models::AssetClass>,
+    /// The address of the broker's logo, an SVG image. Null when TradersPost has none. The logo is a trademark of the broker: use it only to show which broker is meant.
+    #[serde(rename = "logo_url", deserialize_with = "Option::deserialize")]
+    pub logo_url: Option<String>,
 }
 
 impl Broker {
     /// A broker or prop firm the account can connect.
-    pub fn new(id: uuid::Uuid, slug: String, name: String, is_prop_firm: bool, supports_oauth: bool, modes: Vec<models::TradingMode>, powered_by: Vec<String>, asset_classes: Vec<models::AssetClass>) -> Broker {
+    pub fn new(id: uuid::Uuid, slug: String, name: String, is_prop_firm: bool, supports_oauth: bool, modes: Vec<models::TradingMode>, powered_by: Vec<String>, asset_classes: Vec<models::AssetClass>, logo_url: Option<String>) -> Broker {
         Broker {
             id,
             slug,
@@ -53,6 +56,7 @@ impl Broker {
             modes,
             powered_by,
             asset_classes,
+            logo_url,
         }
     }
 }

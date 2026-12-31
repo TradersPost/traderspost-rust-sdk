@@ -54,11 +54,14 @@ pub struct ConnectionAccount {
     /// The slug of the platform that powers the broker, such as projectx for the prop firm topstep. The same as `broker_slug` when no platform powers it.
     #[serde(rename = "platform_broker_slug")]
     pub platform_broker_slug: String,
+    /// The address of the broker's logo, an SVG image. Null when TradersPost has none. The logo is a trademark of the broker: use it only to show which broker is meant.
+    #[serde(rename = "logo_url", deserialize_with = "Option::deserialize")]
+    pub logo_url: Option<String>,
 }
 
 impl ConnectionAccount {
     /// A broker account you can select for trading. The paths of this API address it by its `id` and a mode; `connection_id` is the connection (the broker login) it belongs to.
-    pub fn new(id: uuid::Uuid, mode: models::TradingMode, name: String, enabled: bool, broker_account_id: String, display_account_id: String, entry_locked: bool, entry_lock_until: Option<chrono::DateTime<chrono::FixedOffset>>, connection_id: uuid::Uuid, broker_id: uuid::Uuid, broker: String, broker_slug: String, platform_broker_slug: String) -> ConnectionAccount {
+    pub fn new(id: uuid::Uuid, mode: models::TradingMode, name: String, enabled: bool, broker_account_id: String, display_account_id: String, entry_locked: bool, entry_lock_until: Option<chrono::DateTime<chrono::FixedOffset>>, connection_id: uuid::Uuid, broker_id: uuid::Uuid, broker: String, broker_slug: String, platform_broker_slug: String, logo_url: Option<String>) -> ConnectionAccount {
         ConnectionAccount {
             id,
             mode,
@@ -73,6 +76,7 @@ impl ConnectionAccount {
             broker,
             broker_slug,
             platform_broker_slug,
+            logo_url,
         }
     }
 }
