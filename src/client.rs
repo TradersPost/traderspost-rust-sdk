@@ -28,6 +28,11 @@ impl Client {
         Account { configuration: &self.configuration }
     }
 
+    /// The operations of the "Analytics" group.
+    pub fn analytics(&self) -> Analytics<'_> {
+        Analytics { configuration: &self.configuration }
+    }
+
     /// The operations of the "Bars" group.
     pub fn bars(&self) -> Bars<'_> {
         Bars { configuration: &self.configuration }
@@ -46,6 +51,11 @@ impl Client {
     /// The operations of the "Connections" group.
     pub fn connections(&self) -> Connections<'_> {
         Connections { configuration: &self.configuration }
+    }
+
+    /// The operations of the "Market" group.
+    pub fn market(&self) -> Market<'_> {
+        Market { configuration: &self.configuration }
     }
 
     /// The operations of the "Options" group.
@@ -71,6 +81,11 @@ impl Client {
     /// The operations of the "Signals" group.
     pub fn signals(&self) -> Signals<'_> {
         Signals { configuration: &self.configuration }
+    }
+
+    /// The operations of the "Stocks" group.
+    pub fn stocks(&self) -> Stocks<'_> {
+        Stocks { configuration: &self.configuration }
     }
 
     /// The operations of the "Strategies" group.
@@ -119,6 +134,821 @@ impl<'a> Account<'a> {
     /// Like [`get_with_meta`](Self::get_with_meta), with the options of this call: its deadline, headers and a callback for the answer.
     pub async fn get_with_options(&self, options: CallOptions) -> Result<Response<models::AccountDetails>, Error> {
         transport::call_with(apis::account::get_account(self.configuration), &options).await
+    }
+}
+
+/// The operations of the "Analytics" group, from `Client::analytics()`.
+#[derive(Clone, Copy, Debug)]
+pub struct Analytics<'a> {
+    configuration: &'a Configuration,
+}
+
+impl<'a> Analytics<'a> {
+    /// The totals of the summary by symbol, strategy, connection account or asset class: how many trades each has, and their net and gross P&L. Each trade is in one group, so the groups add up to the summary. By strategy, that is the strategy that opened the trade, and the trades no strategy opened are a group with a null `key`. `strategy_id` also finds the trades a strategy only closed, so a group can differ from the summary of that strategy. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+    pub fn get_breakdown(&self, group_by: models::AnalyticsGroupBy) -> AnalyticsGetBreakdownRequest {
+        AnalyticsGetBreakdownRequest::new(self.configuration, group_by)
+    }
+
+    /// The calendar of the Analytics page: how many trades closed on each trading day, week or month of `interval`, with their net and gross P&L. A futures trade closed after the session opens in the evening is on the next day. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+    pub fn get_calendar(&self) -> AnalyticsGetCalendarRequest {
+        AnalyticsGetCalendarRequest::new(self.configuration)
+    }
+
+    /// The cumulative P&L chart of the Analytics page: the closed trades of each trading day, or of each hour for a range of one day, and the running total of their net P&L. It is not an equity curve: open positions, deposits and withdrawals are not in it. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+    pub fn get_cumulative_pnl(&self) -> AnalyticsGetCumulativePnlRequest {
+        AnalyticsGetCumulativePnlRequest::new(self.configuration)
+    }
+
+    /// Every metric of the Analytics page for the closed trades of a range (today when none is sent), and the net P&L by the hour the trades were entered. The trades are worked out from the fills at your brokers. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. Past results do not predict future results. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+    pub fn get_summary(&self) -> AnalyticsGetSummaryRequest {
+        AnalyticsGetSummaryRequest::new(self.configuration)
+    }
+
+    /// One trade of the Analytics page. A trade gets a new id when Analytics works it out again, so an id that was read before can be a 404 later: list the trades again. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+    pub async fn get_trade(&self, id: &str) -> Result<models::AnalyticsTrade, Error> {
+        Ok(self.get_trade_with_meta(id).await?.data)
+    }
+
+    /// Like [`get_trade`](Self::get_trade), with the status, the request id and the headers of the answer.
+    pub async fn get_trade_with_meta(&self, id: &str) -> Result<Response<models::AnalyticsTrade>, Error> {
+        transport::path_id("id", id)?;
+        transport::call(apis::analytics::get_analytics_trade(self.configuration, id)).await
+    }
+
+    /// Like [`get_trade_with_meta`](Self::get_trade_with_meta), with the options of this call: its deadline, headers and a callback for the answer.
+    pub async fn get_trade_with_options(&self, id: &str, options: CallOptions) -> Result<Response<models::AnalyticsTrade>, Error> {
+        transport::path_id("id", id)?;
+        transport::call_with(apis::analytics::get_analytics_trade(self.configuration, id), &options).await
+    }
+
+    /// The trades list of the Analytics page: round trips worked out from the fills at your brokers, with their P&L, fees, orders, strategies and fills. They are not the trades of `GET /v1/trades`, which are what a signal became. The filters are the ones of the Analytics page, and the range is today when none is sent. Read `data_quality` of `GET /v1/analytics/summary` with the same filters for what the list leaves out. Send `fields` to get only some of the members of each trade. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+    pub fn list_trades(&self) -> AnalyticsListTradesRequest {
+        AnalyticsListTradesRequest::new(self.configuration)
+    }
+}
+
+/// The request of `Analytics::get_breakdown`: set the optional parameters, then `send().await`.
+#[derive(Clone, Debug)]
+pub struct AnalyticsGetBreakdownRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    group_by: models::AnalyticsGroupBy,
+    date_range: Option<models::DateRange>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    connection_account_id: Option<String>,
+    mode: Option<models::TradingMode>,
+    strategy_id: Option<String>,
+    subscription_id: Option<String>,
+    asset_class: Option<models::AnalyticsAssetClass>,
+    symbols: Option<String>,
+    side: Option<models::OrderSide>,
+    sentiment: Option<models::AnalyticsSentiment>,
+    status: Option<models::AnalyticsTradeStatus>,
+    pending_settlement: Option<bool>,
+}
+
+impl AnalyticsGetBreakdownRequest {
+    pub(crate) fn new(configuration: &Configuration, group_by: models::AnalyticsGroupBy) -> Self {
+        AnalyticsGetBreakdownRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            group_by,
+            date_range: None,
+            start_date: None,
+            end_date: None,
+            connection_account_id: None,
+            mode: None,
+            strategy_id: None,
+            subscription_id: None,
+            asset_class: None,
+            symbols: None,
+            side: None,
+            sentiment: None,
+            status: None,
+            pending_settlement: None,
+        }
+    }
+
+    /// Sets `date_range`.
+    pub fn date_range(mut self, date_range: models::DateRange) -> Self {
+        self.date_range = Some(date_range);
+        self
+    }
+
+    /// Sets `start_date`.
+    pub fn start_date(mut self, start_date: impl Into<String>) -> Self {
+        self.start_date = Some(start_date.into());
+        self
+    }
+
+    /// Sets `end_date`.
+    pub fn end_date(mut self, end_date: impl Into<String>) -> Self {
+        self.end_date = Some(end_date.into());
+        self
+    }
+
+    /// Sets `connection_account_id`.
+    pub fn connection_account_id(mut self, connection_account_id: impl Into<String>) -> Self {
+        self.connection_account_id = Some(connection_account_id.into());
+        self
+    }
+
+    /// Sets `mode`.
+    pub fn mode(mut self, mode: models::TradingMode) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
+    /// Sets `strategy_id`.
+    pub fn strategy_id(mut self, strategy_id: impl Into<String>) -> Self {
+        self.strategy_id = Some(strategy_id.into());
+        self
+    }
+
+    /// Sets `subscription_id`.
+    pub fn subscription_id(mut self, subscription_id: impl Into<String>) -> Self {
+        self.subscription_id = Some(subscription_id.into());
+        self
+    }
+
+    /// Sets `asset_class`.
+    pub fn asset_class(mut self, asset_class: models::AnalyticsAssetClass) -> Self {
+        self.asset_class = Some(asset_class);
+        self
+    }
+
+    /// Sets `symbols`: the values to match, sent as a comma-separated list.
+    pub fn symbols<I, S>(mut self, symbols: I) -> Self
+    where I: IntoIterator<Item = S>, S: AsRef<str>,
+    {
+        self.symbols = Some(symbols.into_iter().map(|value| value.as_ref().to_owned()).collect::<Vec<_>>().join(","));
+        self
+    }
+
+    /// Sets `side`.
+    pub fn side(mut self, side: models::OrderSide) -> Self {
+        self.side = Some(side);
+        self
+    }
+
+    /// Sets `sentiment`.
+    pub fn sentiment(mut self, sentiment: models::AnalyticsSentiment) -> Self {
+        self.sentiment = Some(sentiment);
+        self
+    }
+
+    /// Sets `status`.
+    pub fn status(mut self, status: models::AnalyticsTradeStatus) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    /// Sets `pending_settlement`.
+    pub fn pending_settlement(mut self, pending_settlement: bool) -> Self {
+        self.pending_settlement = Some(pending_settlement);
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::AnalyticsBreakdown, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::AnalyticsBreakdown>, Error> {
+        self.fetch().await
+    }
+
+    async fn fetch(&self) -> Result<Response<models::AnalyticsBreakdown>, Error> {
+        transport::call_with(apis::analytics::get_analytics_breakdown(&self.configuration, self.group_by.clone(), self.date_range.clone(), self.start_date.as_deref(), self.end_date.as_deref(), self.connection_account_id.as_deref(), self.mode.clone(), self.strategy_id.as_deref(), self.subscription_id.as_deref(), self.asset_class.clone(), self.symbols.as_deref(), self.side.clone(), self.sentiment.clone(), self.status.clone(), self.pending_settlement.clone()), &self.options).await
+    }
+}
+
+/// The request of `Analytics::get_calendar`: set the optional parameters, then `send().await`.
+#[derive(Clone, Debug)]
+pub struct AnalyticsGetCalendarRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    interval: Option<models::AnalyticsCalendarInterval>,
+    date_range: Option<models::DateRange>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    connection_account_id: Option<String>,
+    mode: Option<models::TradingMode>,
+    strategy_id: Option<String>,
+    subscription_id: Option<String>,
+    asset_class: Option<models::AnalyticsAssetClass>,
+    symbols: Option<String>,
+    side: Option<models::OrderSide>,
+    sentiment: Option<models::AnalyticsSentiment>,
+    status: Option<models::AnalyticsTradeStatus>,
+    pending_settlement: Option<bool>,
+}
+
+impl AnalyticsGetCalendarRequest {
+    pub(crate) fn new(configuration: &Configuration) -> Self {
+        AnalyticsGetCalendarRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            interval: None,
+            date_range: None,
+            start_date: None,
+            end_date: None,
+            connection_account_id: None,
+            mode: None,
+            strategy_id: None,
+            subscription_id: None,
+            asset_class: None,
+            symbols: None,
+            side: None,
+            sentiment: None,
+            status: None,
+            pending_settlement: None,
+        }
+    }
+
+    /// Sets `interval`.
+    pub fn interval(mut self, interval: models::AnalyticsCalendarInterval) -> Self {
+        self.interval = Some(interval);
+        self
+    }
+
+    /// Sets `date_range`.
+    pub fn date_range(mut self, date_range: models::DateRange) -> Self {
+        self.date_range = Some(date_range);
+        self
+    }
+
+    /// Sets `start_date`.
+    pub fn start_date(mut self, start_date: impl Into<String>) -> Self {
+        self.start_date = Some(start_date.into());
+        self
+    }
+
+    /// Sets `end_date`.
+    pub fn end_date(mut self, end_date: impl Into<String>) -> Self {
+        self.end_date = Some(end_date.into());
+        self
+    }
+
+    /// Sets `connection_account_id`.
+    pub fn connection_account_id(mut self, connection_account_id: impl Into<String>) -> Self {
+        self.connection_account_id = Some(connection_account_id.into());
+        self
+    }
+
+    /// Sets `mode`.
+    pub fn mode(mut self, mode: models::TradingMode) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
+    /// Sets `strategy_id`.
+    pub fn strategy_id(mut self, strategy_id: impl Into<String>) -> Self {
+        self.strategy_id = Some(strategy_id.into());
+        self
+    }
+
+    /// Sets `subscription_id`.
+    pub fn subscription_id(mut self, subscription_id: impl Into<String>) -> Self {
+        self.subscription_id = Some(subscription_id.into());
+        self
+    }
+
+    /// Sets `asset_class`.
+    pub fn asset_class(mut self, asset_class: models::AnalyticsAssetClass) -> Self {
+        self.asset_class = Some(asset_class);
+        self
+    }
+
+    /// Sets `symbols`: the values to match, sent as a comma-separated list.
+    pub fn symbols<I, S>(mut self, symbols: I) -> Self
+    where I: IntoIterator<Item = S>, S: AsRef<str>,
+    {
+        self.symbols = Some(symbols.into_iter().map(|value| value.as_ref().to_owned()).collect::<Vec<_>>().join(","));
+        self
+    }
+
+    /// Sets `side`.
+    pub fn side(mut self, side: models::OrderSide) -> Self {
+        self.side = Some(side);
+        self
+    }
+
+    /// Sets `sentiment`.
+    pub fn sentiment(mut self, sentiment: models::AnalyticsSentiment) -> Self {
+        self.sentiment = Some(sentiment);
+        self
+    }
+
+    /// Sets `status`.
+    pub fn status(mut self, status: models::AnalyticsTradeStatus) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    /// Sets `pending_settlement`.
+    pub fn pending_settlement(mut self, pending_settlement: bool) -> Self {
+        self.pending_settlement = Some(pending_settlement);
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::AnalyticsCalendar, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::AnalyticsCalendar>, Error> {
+        self.fetch().await
+    }
+
+    async fn fetch(&self) -> Result<Response<models::AnalyticsCalendar>, Error> {
+        transport::call_with(apis::analytics::get_analytics_calendar(&self.configuration, self.interval.clone(), self.date_range.clone(), self.start_date.as_deref(), self.end_date.as_deref(), self.connection_account_id.as_deref(), self.mode.clone(), self.strategy_id.as_deref(), self.subscription_id.as_deref(), self.asset_class.clone(), self.symbols.as_deref(), self.side.clone(), self.sentiment.clone(), self.status.clone(), self.pending_settlement.clone()), &self.options).await
+    }
+}
+
+/// The request of `Analytics::get_cumulative_pnl`: set the optional parameters, then `send().await`.
+#[derive(Clone, Debug)]
+pub struct AnalyticsGetCumulativePnlRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    date_range: Option<models::DateRange>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    connection_account_id: Option<String>,
+    mode: Option<models::TradingMode>,
+    strategy_id: Option<String>,
+    subscription_id: Option<String>,
+    asset_class: Option<models::AnalyticsAssetClass>,
+    symbols: Option<String>,
+    side: Option<models::OrderSide>,
+    sentiment: Option<models::AnalyticsSentiment>,
+    status: Option<models::AnalyticsTradeStatus>,
+    pending_settlement: Option<bool>,
+}
+
+impl AnalyticsGetCumulativePnlRequest {
+    pub(crate) fn new(configuration: &Configuration) -> Self {
+        AnalyticsGetCumulativePnlRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            date_range: None,
+            start_date: None,
+            end_date: None,
+            connection_account_id: None,
+            mode: None,
+            strategy_id: None,
+            subscription_id: None,
+            asset_class: None,
+            symbols: None,
+            side: None,
+            sentiment: None,
+            status: None,
+            pending_settlement: None,
+        }
+    }
+
+    /// Sets `date_range`.
+    pub fn date_range(mut self, date_range: models::DateRange) -> Self {
+        self.date_range = Some(date_range);
+        self
+    }
+
+    /// Sets `start_date`.
+    pub fn start_date(mut self, start_date: impl Into<String>) -> Self {
+        self.start_date = Some(start_date.into());
+        self
+    }
+
+    /// Sets `end_date`.
+    pub fn end_date(mut self, end_date: impl Into<String>) -> Self {
+        self.end_date = Some(end_date.into());
+        self
+    }
+
+    /// Sets `connection_account_id`.
+    pub fn connection_account_id(mut self, connection_account_id: impl Into<String>) -> Self {
+        self.connection_account_id = Some(connection_account_id.into());
+        self
+    }
+
+    /// Sets `mode`.
+    pub fn mode(mut self, mode: models::TradingMode) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
+    /// Sets `strategy_id`.
+    pub fn strategy_id(mut self, strategy_id: impl Into<String>) -> Self {
+        self.strategy_id = Some(strategy_id.into());
+        self
+    }
+
+    /// Sets `subscription_id`.
+    pub fn subscription_id(mut self, subscription_id: impl Into<String>) -> Self {
+        self.subscription_id = Some(subscription_id.into());
+        self
+    }
+
+    /// Sets `asset_class`.
+    pub fn asset_class(mut self, asset_class: models::AnalyticsAssetClass) -> Self {
+        self.asset_class = Some(asset_class);
+        self
+    }
+
+    /// Sets `symbols`: the values to match, sent as a comma-separated list.
+    pub fn symbols<I, S>(mut self, symbols: I) -> Self
+    where I: IntoIterator<Item = S>, S: AsRef<str>,
+    {
+        self.symbols = Some(symbols.into_iter().map(|value| value.as_ref().to_owned()).collect::<Vec<_>>().join(","));
+        self
+    }
+
+    /// Sets `side`.
+    pub fn side(mut self, side: models::OrderSide) -> Self {
+        self.side = Some(side);
+        self
+    }
+
+    /// Sets `sentiment`.
+    pub fn sentiment(mut self, sentiment: models::AnalyticsSentiment) -> Self {
+        self.sentiment = Some(sentiment);
+        self
+    }
+
+    /// Sets `status`.
+    pub fn status(mut self, status: models::AnalyticsTradeStatus) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    /// Sets `pending_settlement`.
+    pub fn pending_settlement(mut self, pending_settlement: bool) -> Self {
+        self.pending_settlement = Some(pending_settlement);
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::AnalyticsCumulativePnl, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::AnalyticsCumulativePnl>, Error> {
+        self.fetch().await
+    }
+
+    async fn fetch(&self) -> Result<Response<models::AnalyticsCumulativePnl>, Error> {
+        transport::call_with(apis::analytics::get_analytics_cumulative_pnl(&self.configuration, self.date_range.clone(), self.start_date.as_deref(), self.end_date.as_deref(), self.connection_account_id.as_deref(), self.mode.clone(), self.strategy_id.as_deref(), self.subscription_id.as_deref(), self.asset_class.clone(), self.symbols.as_deref(), self.side.clone(), self.sentiment.clone(), self.status.clone(), self.pending_settlement.clone()), &self.options).await
+    }
+}
+
+/// The request of `Analytics::get_summary`: set the optional parameters, then `send().await`.
+#[derive(Clone, Debug)]
+pub struct AnalyticsGetSummaryRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    date_range: Option<models::DateRange>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    connection_account_id: Option<String>,
+    mode: Option<models::TradingMode>,
+    strategy_id: Option<String>,
+    subscription_id: Option<String>,
+    asset_class: Option<models::AnalyticsAssetClass>,
+    symbols: Option<String>,
+    side: Option<models::OrderSide>,
+    sentiment: Option<models::AnalyticsSentiment>,
+    status: Option<models::AnalyticsTradeStatus>,
+    pending_settlement: Option<bool>,
+}
+
+impl AnalyticsGetSummaryRequest {
+    pub(crate) fn new(configuration: &Configuration) -> Self {
+        AnalyticsGetSummaryRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            date_range: None,
+            start_date: None,
+            end_date: None,
+            connection_account_id: None,
+            mode: None,
+            strategy_id: None,
+            subscription_id: None,
+            asset_class: None,
+            symbols: None,
+            side: None,
+            sentiment: None,
+            status: None,
+            pending_settlement: None,
+        }
+    }
+
+    /// Sets `date_range`.
+    pub fn date_range(mut self, date_range: models::DateRange) -> Self {
+        self.date_range = Some(date_range);
+        self
+    }
+
+    /// Sets `start_date`.
+    pub fn start_date(mut self, start_date: impl Into<String>) -> Self {
+        self.start_date = Some(start_date.into());
+        self
+    }
+
+    /// Sets `end_date`.
+    pub fn end_date(mut self, end_date: impl Into<String>) -> Self {
+        self.end_date = Some(end_date.into());
+        self
+    }
+
+    /// Sets `connection_account_id`.
+    pub fn connection_account_id(mut self, connection_account_id: impl Into<String>) -> Self {
+        self.connection_account_id = Some(connection_account_id.into());
+        self
+    }
+
+    /// Sets `mode`.
+    pub fn mode(mut self, mode: models::TradingMode) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
+    /// Sets `strategy_id`.
+    pub fn strategy_id(mut self, strategy_id: impl Into<String>) -> Self {
+        self.strategy_id = Some(strategy_id.into());
+        self
+    }
+
+    /// Sets `subscription_id`.
+    pub fn subscription_id(mut self, subscription_id: impl Into<String>) -> Self {
+        self.subscription_id = Some(subscription_id.into());
+        self
+    }
+
+    /// Sets `asset_class`.
+    pub fn asset_class(mut self, asset_class: models::AnalyticsAssetClass) -> Self {
+        self.asset_class = Some(asset_class);
+        self
+    }
+
+    /// Sets `symbols`: the values to match, sent as a comma-separated list.
+    pub fn symbols<I, S>(mut self, symbols: I) -> Self
+    where I: IntoIterator<Item = S>, S: AsRef<str>,
+    {
+        self.symbols = Some(symbols.into_iter().map(|value| value.as_ref().to_owned()).collect::<Vec<_>>().join(","));
+        self
+    }
+
+    /// Sets `side`.
+    pub fn side(mut self, side: models::OrderSide) -> Self {
+        self.side = Some(side);
+        self
+    }
+
+    /// Sets `sentiment`.
+    pub fn sentiment(mut self, sentiment: models::AnalyticsSentiment) -> Self {
+        self.sentiment = Some(sentiment);
+        self
+    }
+
+    /// Sets `status`.
+    pub fn status(mut self, status: models::AnalyticsTradeStatus) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    /// Sets `pending_settlement`.
+    pub fn pending_settlement(mut self, pending_settlement: bool) -> Self {
+        self.pending_settlement = Some(pending_settlement);
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::AnalyticsSummary, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::AnalyticsSummary>, Error> {
+        self.fetch().await
+    }
+
+    async fn fetch(&self) -> Result<Response<models::AnalyticsSummary>, Error> {
+        transport::call_with(apis::analytics::get_analytics_summary(&self.configuration, self.date_range.clone(), self.start_date.as_deref(), self.end_date.as_deref(), self.connection_account_id.as_deref(), self.mode.clone(), self.strategy_id.as_deref(), self.subscription_id.as_deref(), self.asset_class.clone(), self.symbols.as_deref(), self.side.clone(), self.sentiment.clone(), self.status.clone(), self.pending_settlement.clone()), &self.options).await
+    }
+}
+
+/// The request of `Analytics::list_trades`: set the optional parameters, then `send().await` for one page, or `paginate()` for every item.
+#[derive(Clone, Debug)]
+pub struct AnalyticsListTradesRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    order_by: Option<String>,
+    date_range: Option<models::DateRange>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    connection_account_id: Option<String>,
+    mode: Option<models::TradingMode>,
+    strategy_id: Option<String>,
+    subscription_id: Option<String>,
+    asset_class: Option<models::AnalyticsAssetClass>,
+    symbols: Option<String>,
+    side: Option<models::OrderSide>,
+    sentiment: Option<models::AnalyticsSentiment>,
+    status: Option<models::AnalyticsTradeStatus>,
+    pending_settlement: Option<bool>,
+    fields: Option<String>,
+    limit: Option<i32>,
+    cursor: Option<String>,
+}
+
+impl AnalyticsListTradesRequest {
+    pub(crate) fn new(configuration: &Configuration) -> Self {
+        AnalyticsListTradesRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            order_by: None,
+            date_range: None,
+            start_date: None,
+            end_date: None,
+            connection_account_id: None,
+            mode: None,
+            strategy_id: None,
+            subscription_id: None,
+            asset_class: None,
+            symbols: None,
+            side: None,
+            sentiment: None,
+            status: None,
+            pending_settlement: None,
+            fields: None,
+            limit: None,
+            cursor: None,
+        }
+    }
+
+    /// Sets `order_by`.
+    pub fn order_by(mut self, order_by: impl Into<String>) -> Self {
+        self.order_by = Some(order_by.into());
+        self
+    }
+
+    /// Sets `date_range`.
+    pub fn date_range(mut self, date_range: models::DateRange) -> Self {
+        self.date_range = Some(date_range);
+        self
+    }
+
+    /// Sets `start_date`.
+    pub fn start_date(mut self, start_date: impl Into<String>) -> Self {
+        self.start_date = Some(start_date.into());
+        self
+    }
+
+    /// Sets `end_date`.
+    pub fn end_date(mut self, end_date: impl Into<String>) -> Self {
+        self.end_date = Some(end_date.into());
+        self
+    }
+
+    /// Sets `connection_account_id`.
+    pub fn connection_account_id(mut self, connection_account_id: impl Into<String>) -> Self {
+        self.connection_account_id = Some(connection_account_id.into());
+        self
+    }
+
+    /// Sets `mode`.
+    pub fn mode(mut self, mode: models::TradingMode) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
+    /// Sets `strategy_id`.
+    pub fn strategy_id(mut self, strategy_id: impl Into<String>) -> Self {
+        self.strategy_id = Some(strategy_id.into());
+        self
+    }
+
+    /// Sets `subscription_id`.
+    pub fn subscription_id(mut self, subscription_id: impl Into<String>) -> Self {
+        self.subscription_id = Some(subscription_id.into());
+        self
+    }
+
+    /// Sets `asset_class`.
+    pub fn asset_class(mut self, asset_class: models::AnalyticsAssetClass) -> Self {
+        self.asset_class = Some(asset_class);
+        self
+    }
+
+    /// Sets `symbols`: the values to match, sent as a comma-separated list.
+    pub fn symbols<I, S>(mut self, symbols: I) -> Self
+    where I: IntoIterator<Item = S>, S: AsRef<str>,
+    {
+        self.symbols = Some(symbols.into_iter().map(|value| value.as_ref().to_owned()).collect::<Vec<_>>().join(","));
+        self
+    }
+
+    /// Sets `side`.
+    pub fn side(mut self, side: models::OrderSide) -> Self {
+        self.side = Some(side);
+        self
+    }
+
+    /// Sets `sentiment`.
+    pub fn sentiment(mut self, sentiment: models::AnalyticsSentiment) -> Self {
+        self.sentiment = Some(sentiment);
+        self
+    }
+
+    /// Sets `status`.
+    pub fn status(mut self, status: models::AnalyticsTradeStatus) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    /// Sets `pending_settlement`.
+    pub fn pending_settlement(mut self, pending_settlement: bool) -> Self {
+        self.pending_settlement = Some(pending_settlement);
+        self
+    }
+
+    /// Sets `fields`.
+    pub fn fields(mut self, fields: impl Into<String>) -> Self {
+        self.fields = Some(fields.into());
+        self
+    }
+
+    /// Sets `limit`.
+    pub fn limit(mut self, limit: i32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Sets `cursor`.
+    pub fn cursor(mut self, cursor: impl Into<String>) -> Self {
+        self.cursor = Some(cursor.into());
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::AnalyticsTradeList, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::AnalyticsTradeList>, Error> {
+        self.fetch().await
+    }
+
+    /// Every item of every page, as a `Stream` that fetches a page when the last one is used up, starting at the cursor set, if any.
+    pub fn paginate(self) -> Pager<models::AnalyticsTrade> {
+        Pager::new(self, |mut request| async move {
+            let page = request.fetch().await?.data;
+            let next_cursor = page.pagination.next_cursor.clone();
+            let more = page.pagination.has_more && next_cursor.is_some() && next_cursor != request.cursor;
+            request.cursor = next_cursor;
+            let next = more.then_some(request);
+
+            Ok((page.data, next))
+        })
+    }
+
+    async fn fetch(&self) -> Result<Response<models::AnalyticsTradeList>, Error> {
+        transport::call_with(apis::analytics::list_analytics_trades(&self.configuration, self.order_by.as_deref(), self.date_range.clone(), self.start_date.as_deref(), self.end_date.as_deref(), self.connection_account_id.as_deref(), self.mode.clone(), self.strategy_id.as_deref(), self.subscription_id.as_deref(), self.asset_class.clone(), self.symbols.as_deref(), self.side.clone(), self.sentiment.clone(), self.status.clone(), self.pending_settlement.clone(), self.fields.as_deref(), self.limit.clone(), self.cursor.as_deref()), &self.options).await
     }
 }
 
@@ -533,7 +1363,7 @@ impl<'a> ConnectionAccounts<'a> {
         ConnectionAccountsGetRequest::new(self.configuration, id)
     }
 
-    /// The broker's own live view of the account of a connection account: its type, cash, equity, buying power and the balance per currency, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Every amount is a decimal string in US dollars. A figure the broker does not report is null, never a zero that reads as an empty account: `cash` for a broker that does not report cash, `previous_equity` for one that does not report the day's P&L of the account, `unrealized_pl` for one that does not send the open P&L with the account (add up the `unrealized_pl` of its positions instead), `opened_at` for one that does not send the date, `buying_power` for one that does not report buying power. A broker that reports neither cash nor buying power is a 422.  Needs the `read:trading` scope.
+    /// The broker's own live view of the account of a connection account: its type, cash, equity, buying power and the balance per currency, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Every amount is a decimal string in US dollars. A figure the broker does not report is null, never a zero that reads as an empty account: `cash` for a broker that does not report cash, `previous_equity` for one that does not report the day's P&L of the account, `unrealized_pl` for one that does not send the open P&L with the account (add up the `unrealized_pl` of its positions instead), `opened_at` for one that does not send the date, `buying_power` for one that does not report buying power. ProjectX and the prop firms on it report the balance alone, as `equity`. An account the broker does not list is a 422.  Needs the `read:trading` scope.
     pub fn get_broker_account(&self, id: &str) -> ConnectionAccountsGetBrokerAccountRequest {
         ConnectionAccountsGetBrokerAccountRequest::new(self.configuration, id)
     }
@@ -2864,6 +3694,88 @@ impl ConnectionsPreviewLockManyRequest {
     }
 }
 
+/// The operations of the "Market" group, from `Client::market()`.
+#[derive(Clone, Copy, Debug)]
+pub struct Market<'a> {
+    configuration: &'a Configuration,
+}
+
+impl<'a> Market<'a> {
+    /// The trading days of a market in a range of dates, oldest first, each with its pre-market, regular (`core`) and after-hours (`post`) times. A day the market does not trade on is not listed, so a weekday that is missing is a holiday. A day that closes early has `early_close: true` and its real times. Stocks and options follow the holidays and early closes of the US exchanges, updated once a day. The holidays are known for past days too. Early closes are not known for days before TradersPost began to keep them, nor further ahead than they are announced (about a year): `early_close` is `null` there and the times are those of a full day. Futures, forex and crypto follow their regular weekly hours: Sunday to Friday, 17:00 to 16:00 in Chicago, for futures (CME Globex; some products trade shorter hours); Sunday 17:00 to Friday 17:00 in New York for forex; and around the clock, in UTC days, for crypto. Holidays of futures and forex are not covered, which `holidays_covered` says.  Needs the `read:trading` scope.
+    pub fn get_calendar(&self, asset_class: models::MarketAssetClass) -> MarketGetCalendarRequest {
+        MarketGetCalendarRequest::new(self.configuration, asset_class)
+    }
+
+    /// Whether a market is open now: `phase` is `core` in the regular session, `pre` and `post` in the pre-market and after-hours of stocks, and `closed` otherwise. It also says when the phase ends, whether today is a trading day, and when the regular session next opens and closes. Holidays and early closes of stocks and options are taken into account. Futures and forex follow their regular weekly hours, so on a holiday the clock can say they are open when they are not: `holidays_covered` is false for them. Crypto never closes.  Needs the `read:trading` scope.
+    pub async fn get_clock(&self, asset_class: models::MarketAssetClass) -> Result<models::MarketClock, Error> {
+        Ok(self.get_clock_with_meta(asset_class).await?.data)
+    }
+
+    /// Like [`get_clock`](Self::get_clock), with the status, the request id and the headers of the answer.
+    pub async fn get_clock_with_meta(&self, asset_class: models::MarketAssetClass) -> Result<Response<models::MarketClock>, Error> {
+        transport::call(apis::market::get_market_clock(self.configuration, asset_class)).await
+    }
+
+    /// Like [`get_clock_with_meta`](Self::get_clock_with_meta), with the options of this call: its deadline, headers and a callback for the answer.
+    pub async fn get_clock_with_options(&self, asset_class: models::MarketAssetClass, options: CallOptions) -> Result<Response<models::MarketClock>, Error> {
+        transport::call_with(apis::market::get_market_clock(self.configuration, asset_class), &options).await
+    }
+}
+
+/// The request of `Market::get_calendar`: set the optional parameters, then `send().await`.
+#[derive(Clone, Debug)]
+pub struct MarketGetCalendarRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    asset_class: models::MarketAssetClass,
+    start_date: Option<String>,
+    end_date: Option<String>,
+}
+
+impl MarketGetCalendarRequest {
+    pub(crate) fn new(configuration: &Configuration, asset_class: models::MarketAssetClass) -> Self {
+        MarketGetCalendarRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            asset_class,
+            start_date: None,
+            end_date: None,
+        }
+    }
+
+    /// Sets `start_date`.
+    pub fn start_date(mut self, start_date: impl Into<String>) -> Self {
+        self.start_date = Some(start_date.into());
+        self
+    }
+
+    /// Sets `end_date`.
+    pub fn end_date(mut self, end_date: impl Into<String>) -> Self {
+        self.end_date = Some(end_date.into());
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::MarketCalendar, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::MarketCalendar>, Error> {
+        self.fetch().await
+    }
+
+    async fn fetch(&self) -> Result<Response<models::MarketCalendar>, Error> {
+        transport::call_with(apis::market::get_market_calendar(&self.configuration, self.asset_class.clone(), self.start_date.as_deref(), self.end_date.as_deref()), &self.options).await
+    }
+}
+
 /// The operations of the "Options" group, from `Client::options()`.
 #[derive(Clone, Copy, Debug)]
 pub struct Options<'a> {
@@ -3031,7 +3943,7 @@ impl<'a> Orders<'a> {
         OrdersPreviewCancelRequest::new(self.configuration, id, order_id)
     }
 
-    /// Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `dry_run=true` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+    /// Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. When the broker refuses the cancel of one order, the order is read once, and one it has canceled itself (the stop loss that goes with a canceled take profit) counts as canceled. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `dry_run=true` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
     pub fn cancel_all(&self, id: &str) -> OrdersCancelAllRequest {
         OrdersCancelAllRequest::new(self.configuration, id)
     }
@@ -3729,7 +4641,7 @@ pub struct Positions<'a> {
 }
 
 impl<'a> Positions<'a> {
-    /// Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** Whatever the failure was after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) says so and still keeps the key. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `dry_run=true` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+    /// Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** When it fails after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) and a close the broker refused for certain (`position_close_failed` without `outcome_unknown`) free the key. A broker such as Alpaca holds the shares for the open take profit and stop loss and refuses the close: cancel those orders, wait until the trading stream says they are canceled, then close. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `dry_run=true` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
     pub fn close(&self, id: &str, symbol: &str) -> PositionsCloseRequest {
         PositionsCloseRequest::new(self.configuration, id, symbol)
     }
@@ -4621,6 +5533,202 @@ impl SignalsPreviewSubmitRequest {
 
     async fn fetch(&self) -> Result<Response<models::SignalsSubmitOutcome>, Error> {
         transport::call_with(apis::signals::submit_signal(&self.configuration, self.body.clone(), self.idempotency_key.as_deref(), self.dry_run.clone()), &self.options).await
+    }
+}
+
+/// The operations of the "Stocks" group, from `Client::stocks()`.
+#[derive(Clone, Copy, Debug)]
+pub struct Stocks<'a> {
+    configuration: &'a Configuration,
+}
+
+impl<'a> Stocks<'a> {
+    /// Cash dividends of stocks and ETFs, newest first, with the announced ones. A dividend paid in shares is in `GET /v1/stocks/splits`. Narrow them with `symbol` and a range of ex-dividend dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price from before a dividend. A symbol that never paid one is an empty list, and a stock can have several on one day. The whole list is longer than its pages reach: to read the dividends of every stock, read one range of dates at a time. The list is updated once a day.  Needs the `read:trading` scope.
+    pub fn list_dividends(&self) -> StocksListDividendsRequest {
+        StocksListDividendsRequest::new(self.configuration)
+    }
+
+    /// Stock splits, reverse splits and stock dividends, newest first, with the announced ones that have not taken effect yet. Narrow them with `symbol` and a range of execution dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price or a quantity from before a split. A symbol that never split is an empty list, and a stock has at most one row a day. On a few days a stock has two splits, and `split_from` and `split_to` are the ratio of only one of them: to adjust a quantity, divide it by `historical_adjustment_factor`, which covers both. The list is updated once a day.  Needs the `read:trading` scope.
+    pub fn list_splits(&self) -> StocksListSplitsRequest {
+        StocksListSplitsRequest::new(self.configuration)
+    }
+}
+
+/// The request of `Stocks::list_dividends`: set the optional parameters, then `send().await` for one page, or `paginate()` for every item.
+#[derive(Clone, Debug)]
+pub struct StocksListDividendsRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    symbol: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    limit: Option<i32>,
+    cursor: Option<String>,
+}
+
+impl StocksListDividendsRequest {
+    pub(crate) fn new(configuration: &Configuration) -> Self {
+        StocksListDividendsRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            symbol: None,
+            start_date: None,
+            end_date: None,
+            limit: None,
+            cursor: None,
+        }
+    }
+
+    /// Sets `symbol`.
+    pub fn symbol(mut self, symbol: impl Into<String>) -> Self {
+        self.symbol = Some(symbol.into());
+        self
+    }
+
+    /// Sets `start_date`.
+    pub fn start_date(mut self, start_date: impl Into<String>) -> Self {
+        self.start_date = Some(start_date.into());
+        self
+    }
+
+    /// Sets `end_date`.
+    pub fn end_date(mut self, end_date: impl Into<String>) -> Self {
+        self.end_date = Some(end_date.into());
+        self
+    }
+
+    /// Sets `limit`.
+    pub fn limit(mut self, limit: i32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Sets `cursor`.
+    pub fn cursor(mut self, cursor: impl Into<String>) -> Self {
+        self.cursor = Some(cursor.into());
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::StockDividendList, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::StockDividendList>, Error> {
+        self.fetch().await
+    }
+
+    /// Every item of every page, as a `Stream` that fetches a page when the last one is used up, starting at the cursor set, if any.
+    pub fn paginate(self) -> Pager<models::StockDividend> {
+        Pager::new(self, |mut request| async move {
+            let page = request.fetch().await?.data;
+            let next_cursor = page.pagination.next_cursor.clone();
+            let more = page.pagination.has_more && next_cursor.is_some() && next_cursor != request.cursor;
+            request.cursor = next_cursor;
+            let next = more.then_some(request);
+
+            Ok((page.data, next))
+        })
+    }
+
+    async fn fetch(&self) -> Result<Response<models::StockDividendList>, Error> {
+        transport::call_with(apis::stocks::list_stock_dividends(&self.configuration, self.symbol.as_deref(), self.start_date.as_deref(), self.end_date.as_deref(), self.limit.clone(), self.cursor.as_deref()), &self.options).await
+    }
+}
+
+/// The request of `Stocks::list_splits`: set the optional parameters, then `send().await` for one page, or `paginate()` for every item.
+#[derive(Clone, Debug)]
+pub struct StocksListSplitsRequest {
+    configuration: Configuration,
+    options: CallOptions,
+    symbol: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    limit: Option<i32>,
+    cursor: Option<String>,
+}
+
+impl StocksListSplitsRequest {
+    pub(crate) fn new(configuration: &Configuration) -> Self {
+        StocksListSplitsRequest {
+            configuration: configuration.clone(),
+            options: CallOptions::default(),
+            symbol: None,
+            start_date: None,
+            end_date: None,
+            limit: None,
+            cursor: None,
+        }
+    }
+
+    /// Sets `symbol`.
+    pub fn symbol(mut self, symbol: impl Into<String>) -> Self {
+        self.symbol = Some(symbol.into());
+        self
+    }
+
+    /// Sets `start_date`.
+    pub fn start_date(mut self, start_date: impl Into<String>) -> Self {
+        self.start_date = Some(start_date.into());
+        self
+    }
+
+    /// Sets `end_date`.
+    pub fn end_date(mut self, end_date: impl Into<String>) -> Self {
+        self.end_date = Some(end_date.into());
+        self
+    }
+
+    /// Sets `limit`.
+    pub fn limit(mut self, limit: i32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Sets `cursor`.
+    pub fn cursor(mut self, cursor: impl Into<String>) -> Self {
+        self.cursor = Some(cursor.into());
+        self
+    }
+
+    /// The options of this call: its deadline, extra headers, a callback for the answer. Dropping the future cancels the call.
+    pub fn options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sends the request.
+    pub async fn send(self) -> Result<models::StockSplitList, Error> {
+        Ok(self.send_with_meta().await?.data)
+    }
+
+    /// Sends the request and answers the status, the request id and the headers of the answer with the data.
+    pub async fn send_with_meta(self) -> Result<Response<models::StockSplitList>, Error> {
+        self.fetch().await
+    }
+
+    /// Every item of every page, as a `Stream` that fetches a page when the last one is used up, starting at the cursor set, if any.
+    pub fn paginate(self) -> Pager<models::StockSplit> {
+        Pager::new(self, |mut request| async move {
+            let page = request.fetch().await?.data;
+            let next_cursor = page.pagination.next_cursor.clone();
+            let more = page.pagination.has_more && next_cursor.is_some() && next_cursor != request.cursor;
+            request.cursor = next_cursor;
+            let next = more.then_some(request);
+
+            Ok((page.data, next))
+        })
+    }
+
+    async fn fetch(&self) -> Result<Response<models::StockSplitList>, Error> {
+        transport::call_with(apis::stocks::list_stock_splits(&self.configuration, self.symbol.as_deref(), self.start_date.as_deref(), self.end_date.as_deref(), self.limit.clone(), self.cursor.as_deref()), &self.options).await
     }
 }
 
@@ -8318,6 +9426,8 @@ impl models::TokenScope {
     pub const READ_ACCOUNT: models::TokenScope = models::TokenScope::ReadColonAccount;
     /// `read:trading`
     pub const READ_TRADING: models::TokenScope = models::TokenScope::ReadColonTrading;
+    /// `read:analytics`
+    pub const READ_ANALYTICS: models::TokenScope = models::TokenScope::ReadColonAnalytics;
     /// `write:config`
     pub const WRITE_CONFIG: models::TokenScope = models::TokenScope::WriteColonConfig;
     /// `write:trading:paper`

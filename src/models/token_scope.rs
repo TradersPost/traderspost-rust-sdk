@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 pub enum TokenScope {
     ReadColonAccount,
     ReadColonTrading,
+    ReadColonAnalytics,
     WriteColonConfig,
     WriteColonTradingColonPaper,
     WriteColonTradingColonLive,
@@ -35,6 +36,7 @@ impl TokenScope {
         match self {
             Self::ReadColonAccount => "read:account",
             Self::ReadColonTrading => "read:trading",
+            Self::ReadColonAnalytics => "read:analytics",
             Self::WriteColonConfig => "write:config",
             Self::WriteColonTradingColonPaper => "write:trading:paper",
             Self::WriteColonTradingColonLive => "write:trading:live",
@@ -64,6 +66,7 @@ impl<'de> Deserialize<'de> for TokenScope {
         Ok(match value.as_str() {
             "read:account" => Self::ReadColonAccount,
             "read:trading" => Self::ReadColonTrading,
+            "read:analytics" => Self::ReadColonAnalytics,
             "write:config" => Self::WriteColonConfig,
             "write:trading:paper" => Self::WriteColonTradingColonPaper,
             "write:trading:live" => Self::WriteColonTradingColonLive,

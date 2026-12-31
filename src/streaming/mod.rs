@@ -46,7 +46,7 @@
 //!
 //! while let Some(event) = quotes.next().await {
 //!     match event? {
-//!         Event::Message(Message::Quote(quote)) => println!("{} {:?}", quote.data.symbol, quote.data.last),
+//!         Event::Message(Message::Quote(quote)) => println!("{} {:?}", quote.data.quote.symbol, quote.data.quote.last),
 //!         Event::Reconnecting { attempt, delay, reason, .. } => eprintln!("reconnecting (attempt {attempt}, in {delay:?}): {reason}"),
 //!         _ => {}
 //!     }
@@ -94,7 +94,7 @@
 //!
 //! Every [`Message`] is `Serialize` and writes the JSON of the protocol, `type` included, so a relay that forwards what it reads
 //! to its own clients needs no conversion of its own. A snapshot comes in chunks: `parts` is how many there are, `part` which one
-//! this is (from 1), and all the chunks of one state share the `seq` of the account and stream, so a relay either forwards each
+//! this is (from 1), and all the chunks of one state share the `seq` of the account and channel, so a relay either forwards each
 //! chunk as it comes or holds them until `part == parts`; `reason` says why the state was sent (`subscribe`, `client_requested` after a `resync`, ...), and the
 //! events that follow continue from `seq`.
 //!
@@ -119,7 +119,7 @@
 //!                 }
 //!             }
 //!         }
-//!         Event::Message(message @ (Message::Order(_) | Message::Position(_) | Message::AccountStatus(_))) => {
+//!         Event::Message(message @ (Message::Order(_) | Message::Position(_) | Message::Status(_))) => {
 //!             let _ = clients.send(serde_json::to_string(&message)?);
 //!         }
 //!         _ => {}

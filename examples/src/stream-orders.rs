@@ -16,8 +16,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 SnapshotData::Positions(positions) => println!("{} positions, part {} of {}", positions.len(), snapshot.part, snapshot.parts),
                 _ => {}
             },
-            Ok(Event::Message(Message::Order(order))) => println!("order {} {}", order.data.symbol, order.data.status),
-            Ok(Event::Message(Message::Position(position))) => println!("position {} {}", position.data.symbol, position.data.quantity),
+            Ok(Event::Message(Message::Order(message))) => println!("order {} {}", message.data.order.symbol, message.data.order.status),
+            Ok(Event::Message(Message::Position(position))) => println!("position {} {}", position.data.position.symbol, position.data.position.quantity),
             Ok(Event::Reconnecting { reason, .. }) => eprintln!("reconnecting: {reason}"),
             Ok(_) => {}
             // The stream ends by itself only for an error that asking again cannot fix (a revoked token, a missing scope).

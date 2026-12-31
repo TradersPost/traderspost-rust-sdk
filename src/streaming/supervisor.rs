@@ -336,16 +336,16 @@ impl Access {
 
     /// Takes an `access.changed` and answers the accounts of which no mode is left.
     fn changed(&mut self, changed: &AccessChanged) -> HashSet<String> {
-        for added in &changed.added {
+        for added in &changed.data.access.added {
             self.open.insert((added.connection_account_id.clone(), format!("{:?}", added.mode)));
             self.listed.insert(added.connection_account_id.clone());
         }
 
-        for removed in &changed.removed {
+        for removed in &changed.data.access.removed {
             self.open.remove(&(removed.connection_account_id.clone(), format!("{:?}", removed.mode)));
         }
 
-        changed.removed.iter().map(|removed| removed.connection_account_id.clone()).filter(|id| !self.open.iter().any(|(open, _)| open == id)).collect()
+        changed.data.access.removed.iter().map(|removed| removed.connection_account_id.clone()).filter(|id| !self.open.iter().any(|(open, _)| open == id)).collect()
     }
 }
 
@@ -1122,8 +1122,8 @@ mod tests {
         server.hello();
         assert_eq!(server.command("subscribe").await["channels"], json!(["signals", "trades"]));
         server.send(&json!({
-            "type": "signal", "stream": "signals", "event": "created", "event_id": "e-1", "account_id": "a-1",
-            "occurred_at": "2026-01-02T15:04:05Z", "data": { "id": "signal-1", "webhook_id": "webhook-1" }
+            "type": "signal", "context": { "account_id": "a-1" }, "channel": "signals", "event": "created", "event_id": "e-1",
+            "occurred_at": "2026-01-02T15:04:05Z", "data": { "signal": { "id": "signal-1", "webhook_id": "webhook-1" } }
         }));
 
         loop {
@@ -1620,7 +1620,10 @@ mod tests {
     }
 
     fn changed(removed: &[&str], added: &[&str]) -> serde_json::Value {
-        json!({ "type": "access.changed", "ts": "2026-01-02T15:04:06Z", "removed": refs(removed), "added": refs(added), "grant_version": 2 })
+        json!({
+            "type": "access.changed", "ts": "2026-01-02T15:04:06Z", "subscriptions": [], "context": null, "channel": null, "event": null, "occurred_at": null,
+            "data": { "access": { "removed": refs(removed), "added": refs(added), "grant_version": 2 } }
+        })
     }
 
     fn with(gateway: &FakeGateway, subscriptions: Vec<Subscription>) -> StreamHandle {
@@ -2053,7 +2056,7 @@ mod tests {
             let written = Instant::now();
 
             for _ in 0..100 {
-                server.send_text(r#"{"type":"quote","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com","point_value":"1","min_move":"0.01","base_min_move":null,"account_conversion":null},"ts":"2026-12-20T13:03:38.175Z"}"#);
+                server.send_text(r#"{"type":"quote","subscriptions":["sub_1"],"context":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"channel":"quotes","event":null,"occurred_at":"2026-12-20T13:03:38.060Z","data":{"quote":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com","point_value":"1","min_move":"0.01","base_min_move":null,"account_conversion":null}},"ts":"2026-12-20T13:03:38.175Z"}"#);
             }
 
             let mut quotes = 0;
@@ -2080,7 +2083,7 @@ mod tests {
             server.command("subscribe").await;
         }
 
-        server.send_text(r#"{"type":"quote","subscriptions":["sub_1"],"source":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"data":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com","point_value":"1","min_move":"0.01","base_min_move":null,"account_conversion":null},"ts":"2026-12-20T13:03:38.175Z"}"#);
+        server.send_text(r#"{"type":"quote","subscriptions":["sub_1"],"context":{"connection_account_id":"00000000-0000-4000-8000-000000000002","mode":"live","broker_slug":"crypto-com","platform_broker_slug":"crypto-com"},"channel":"quotes","event":null,"occurred_at":"2026-12-20T13:03:38.060Z","data":{"quote":{"symbol":"BTC-USD","asset_class":"crypto","bid":"46523.05","ask":"46523.06","last":"46527","mark":null,"quoted_at":"2026-12-20T13:03:38.060Z","status":"realtime","source":"Crypto.com","point_value":"1","min_move":"0.01","base_min_move":null,"account_conversion":null}},"ts":"2026-12-20T13:03:38.175Z"}"#);
 
         loop {
             if let Some(Ok(Event::Message(Message::Quote(_)))) = handle.next().await {

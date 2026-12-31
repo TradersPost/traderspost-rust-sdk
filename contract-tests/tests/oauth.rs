@@ -1076,6 +1076,7 @@ fn the_api_manifest_names_exist_in_the_rust_sdk() {
         ("errorCodeNames.bad_response", "BAD_RESPONSE"),
         ("scopes.read:account", "ReadAccount"),
         ("scopes.read:trading", "ReadTrading"),
+        ("scopes.read:analytics", "ReadAnalytics"),
         ("scopes.write:config", "WriteConfig"),
         ("scopes.write:trading:paper", "WriteTradingPaper"),
         ("scopes.write:trading:live", "WriteTradingLive"),
@@ -1147,7 +1148,7 @@ async fn the_api_manifest_names_are_referenced_directly() {
     assert_eq!(codes, listed);
 
     // The scope members, with the string values of the manifest, in its order; the defaults helper returns the default list.
-    let members = [Scope::ReadAccount, Scope::ReadTrading, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::WriteTradingLive, Scope::StreamMarket, Scope::StreamTrading, Scope::StreamEvents];
+    let members = [Scope::ReadAccount, Scope::ReadTrading, Scope::ReadAnalytics, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::WriteTradingLive, Scope::StreamMarket, Scope::StreamTrading, Scope::StreamEvents];
     let wanted: Vec<&str> = vectors["scopes"].as_array().unwrap().iter().map(|scope| scope.as_str().unwrap()).collect();
 
     assert_eq!(members.iter().map(Scope::as_str).collect::<Vec<_>>(), wanted);

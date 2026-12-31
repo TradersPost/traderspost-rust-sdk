@@ -155,6 +155,8 @@ pub enum Scope {
     ReadAccount,
     /// `read:trading`
     ReadTrading,
+    /// `read:analytics`: the results of the Analytics page. Not one of the [`defaults`](Scope::defaults): ask for it on purpose.
+    ReadAnalytics,
     /// `write:config`
     WriteConfig,
     /// `write:trading:paper`
@@ -172,7 +174,7 @@ pub enum Scope {
 }
 
 impl Scope {
-    /// The scopes to ask for when the app has no reason to ask for more: everything except trading with real money.
+    /// The scopes to ask for when the app has no reason to ask for more: everything except trading with real money, trading analytics and app events.
     pub fn defaults() -> Vec<Scope> {
         vec![Scope::ReadAccount, Scope::ReadTrading, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::StreamMarket, Scope::StreamTrading]
     }
@@ -182,6 +184,7 @@ impl Scope {
         match self {
             Scope::ReadAccount => "read:account",
             Scope::ReadTrading => "read:trading",
+            Scope::ReadAnalytics => "read:analytics",
             Scope::WriteConfig => "write:config",
             Scope::WriteTradingPaper => "write:trading:paper",
             Scope::WriteTradingLive => "write:trading:live",
@@ -200,6 +203,7 @@ impl FromStr for Scope {
         Ok(match text {
             "read:account" => Scope::ReadAccount,
             "read:trading" => Scope::ReadTrading,
+            "read:analytics" => Scope::ReadAnalytics,
             "write:config" => Scope::WriteConfig,
             "write:trading:paper" => Scope::WriteTradingPaper,
             "write:trading:live" => Scope::WriteTradingLive,
@@ -1412,7 +1416,7 @@ mod tests {
     #[test]
     fn the_scopes_and_the_defaults_are_the_ones_of_the_api() {
         let vectors = vectors();
-        let all = [Scope::ReadAccount, Scope::ReadTrading, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::WriteTradingLive, Scope::StreamMarket, Scope::StreamTrading, Scope::StreamEvents];
+        let all = [Scope::ReadAccount, Scope::ReadTrading, Scope::ReadAnalytics, Scope::WriteConfig, Scope::WriteTradingPaper, Scope::WriteTradingLive, Scope::StreamMarket, Scope::StreamTrading, Scope::StreamEvents];
 
         assert_eq!(all.iter().map(|scope| scope.as_str().to_owned()).collect::<Vec<_>>(), strings(&vectors["scopes"]));
         assert_eq!(Scope::defaults().iter().map(Scope::to_string).collect::<Vec<_>>(), strings(&vectors["defaultScopes"]));

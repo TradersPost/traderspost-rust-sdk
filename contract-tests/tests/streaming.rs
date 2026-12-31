@@ -180,15 +180,17 @@ fn hello() -> Value {
 fn quote_json() -> Value {
     json!({
         "type": "quote", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"],
-        "source": { "connection_account_id": "acc-1", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca" },
-        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null }
+        "context": { "connection_account_id": "acc-1", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca" },
+        "channel": "quotes", "event": null, "occurred_at": "2026-01-02T15:04:07Z",
+        "data": { "quote": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null } }
     })
 }
 
 fn bar_json(time: &str, close: &str, closed: bool) -> Value {
     json!({
-        "type": "bar", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"], "source": { "source": "massive" },
-        "data": { "symbol": "AAPL", "timeframe": "1m", "session": "regular", "time": time, "open": "189.10", "high": "189.40", "low": "189.00", "close": close, "volume": null, "closed": closed }
+        "type": "bar", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"], "context": { "source": "massive" },
+        "channel": "bars", "event": null, "occurred_at": null,
+        "data": { "bar": { "symbol": "AAPL", "timeframe": "1m", "session": "regular", "time": time, "open": "189.10", "high": "189.40", "low": "189.00", "close": close, "volume": null, "closed": closed } }
     })
 }
 
@@ -258,9 +260,9 @@ async fn it_connects_with_the_subprotocol_and_the_ticket_and_subscribes_after_he
 
     peer.send(&quote_json());
     let Message::Quote(quote) = next_message(&mut stream).await else { panic!("quote") };
-    assert_eq!(quote.data.symbol, "AAPL");
-    assert_eq!(quote.data.bid.as_deref(), Some("189.10"));
-    assert_eq!(quote.source.connection_account_id.as_deref(), Some("acc-1"));
+    assert_eq!(quote.data.quote.symbol, "AAPL");
+    assert_eq!(quote.data.quote.bid.as_deref(), Some("189.10"));
+    assert_eq!(quote.context.connection_account_id.as_deref(), Some("acc-1"));
 
     stream.close().await;
     assert_eq!(peer.closed.load(Ordering::SeqCst), 1);
@@ -295,12 +297,13 @@ async fn a_market_only_session_streams_quotes_of_the_paper_account() {
 
     peer.send(&json!({
         "type": "quote", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"],
-        "source": { "connection_account_id": "paper-1", "mode": "paper", "broker_slug": "traderspost", "platform_broker_slug": "traderspost" },
-        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null }
+        "context": { "connection_account_id": "paper-1", "mode": "paper", "broker_slug": "traderspost", "platform_broker_slug": "traderspost" },
+        "channel": "quotes", "event": null, "occurred_at": "2026-01-02T15:04:07Z",
+        "data": { "quote": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null } }
     }));
     let Message::Quote(quote) = next_message(&mut stream).await else { panic!("quote") };
-    assert_eq!(quote.data.symbol, "AAPL");
-    assert_eq!(quote.source.connection_account_id.as_deref(), Some("paper-1"));
+    assert_eq!(quote.data.quote.symbol, "AAPL");
+    assert_eq!(quote.context.connection_account_id.as_deref(), Some("paper-1"));
 
     stream.close().await;
 }
@@ -326,12 +329,13 @@ async fn a_subscription_naming_only_sources_streams_quotes_of_a_feed() {
 
     peer.send(&json!({
         "type": "quote", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"],
-        "source": { "source": "massive" },
-        "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": "massive", "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null }
+        "context": { "source": "massive" },
+        "channel": "quotes", "event": null, "occurred_at": "2026-01-02T15:04:07Z",
+        "data": { "quote": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": "2026-01-02T15:04:07Z", "status": "realtime", "source": "massive", "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null } }
     }));
     let Message::Quote(quote) = next_message(&mut stream).await else { panic!("quote") };
-    assert_eq!(quote.source.source.as_deref(), Some("massive"));
-    assert!(quote.source.connection_account_id.is_none());
+    assert_eq!(quote.context.source.as_deref(), Some("massive"));
+    assert!(quote.context.connection_account_id.is_none());
 
     stream.close().await;
 }
@@ -356,9 +360,9 @@ async fn it_subscribes_to_bars_again_after_a_reconnect_and_types_them() {
 
     second.send(&bar_json("2026-01-02T15:04:00Z", "189.20", false));
     let Message::Bar(bar) = next_message(&mut stream).await else { panic!("bar") };
-    assert_eq!((bar.data.symbol.as_str(), &bar.data.timeframe, bar.data.session.as_str(), bar.data.closed), ("AAPL", &BarTimeframe::Variant1m, "regular", false));
-    assert_eq!((bar.data.bar.time.as_str(), bar.data.bar.close.as_str(), bar.data.bar.volume), ("2026-01-02T15:04:00Z", "189.20", None));
-    assert_eq!(bar.source.source.as_deref(), Some("massive"));
+    assert_eq!((bar.data.bar.symbol.as_str(), &bar.data.bar.timeframe, bar.data.bar.session.as_str(), bar.data.bar.closed), ("AAPL", &BarTimeframe::Variant1m, "regular", false));
+    assert_eq!((bar.data.bar.bar.time.as_str(), bar.data.bar.bar.close.as_str(), bar.data.bar.bar.volume), ("2026-01-02T15:04:00Z", "189.20", None));
+    assert_eq!(bar.context.source.as_deref(), Some("massive"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -369,42 +373,47 @@ async fn it_types_orders_positions_and_snapshots_and_keeps_what_it_does_not_know
     peer.hello();
     next_message(&mut stream).await;
 
-    let attribution = json!({ "connection_account_id": "acc-1", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca" });
-    let with = |extra: Value| {
-        let mut base = attribution.clone();
-        base.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        base
+    let context = json!({ "connection_account_id": "acc-1", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca" });
+    let with = |mut message: Value| {
+        message["context"] = context.clone();
+        message
     };
 
-    peer.send(&with(json!({ "type": "order", "ts": HELLO_TS, "subscriptions": ["sub_1"], "stream": "orders", "seq": 7, "event": "partially_filled", "data": order_json(), "fill": { "quantity": "4", "price": "189.50" } })));
+    peer.send(&with(json!({ "type": "order", "ts": HELLO_TS, "subscriptions": ["sub_1"], "channel": "orders", "seq": 7, "event": "partially_filled", "occurred_at": HELLO_TS, "data": { "order": order_json(), "fill": { "quantity": "4", "price": "189.50" } } })));
     let Message::Order(order) = next_message(&mut stream).await else { panic!("order") };
-    assert_eq!((order.seq, order.data.symbol.as_str(), order.data.limit_price.as_deref()), (7, "AAPL", Some("189.50")));
+    assert_eq!((order.seq, order.data.order.symbol.as_str(), order.data.order.limit_price.as_deref()), (7, "AAPL", Some("189.50")));
     assert_eq!(order.event, traderspost::streaming::OrderEvent::PartiallyFilled);
-    assert_eq!(order.fill.unwrap().quantity, "4");
+    assert_eq!(order.data.fill.unwrap().quantity, "4");
 
-    peer.send(&with(json!({ "type": "position", "ts": HELLO_TS, "subscriptions": ["sub_2"], "stream": "positions", "seq": 3, "data": { "symbol": "AAPL", "side": "short", "quantity": "-5", "closed": false, "future_field": 1 } })));
+    peer.send(&with(json!({ "type": "position", "ts": HELLO_TS, "subscriptions": ["sub_2"], "channel": "positions", "event": null, "occurred_at": null, "seq": 3, "data": { "position": { "symbol": "AAPL", "side": "short", "quantity": "-5", "closed": false, "future_field": 1 } } })));
     let Message::Position(position) = next_message(&mut stream).await else { panic!("position") };
-    assert_eq!(position.data.quantity, "-5");
-    assert_eq!(position.data.side, traderspost::streaming::Side::Short);
+    assert_eq!(position.data.position.quantity, "-5");
+    assert_eq!(position.data.position.side, traderspost::streaming::Side::Short);
 
     let position = json!({ "symbol": "AAPL", "asset_class": "us_equity", "side": "long", "quantity": "5", "average_entry_price": "100", "current_price": null, "underlying_symbol": null, "strike_price": null, "option_type": null, "expiration_date": null, "unrealized_pl": "0", "market_value": "500", "cost_basis": "500", "lastday_price": null, "unrealized_intraday_pl": null, "value_currency": "USD", "point_value": "1", "min_move": "0.01", "asset_id": "AAPL", "ticker_id": null });
-    peer.send(&with(json!({ "type": "snapshot", "ts": HELLO_TS, "subscription_id": "sub_2", "stream": "positions", "seq": 4, "as_of": HELLO_TS, "reason": "subscribe", "part": 1, "parts": 2, "data": [position] })));
+    peer.send(&with(json!({ "type": "snapshot", "ts": HELLO_TS, "subscriptions": ["sub_2"], "channel": "positions", "event": null, "occurred_at": null, "seq": 4, "as_of": HELLO_TS, "reason": "subscribe", "part": 1, "parts": 2, "data": { "positions": [position] } })));
     let Message::Snapshot(snapshot) = next_message(&mut stream).await else { panic!("snapshot") };
     assert_eq!((snapshot.part, snapshot.parts, snapshot.reason), (1, 2, traderspost::streaming::SnapshotReason::Subscribe));
     assert!(matches!(snapshot.data, traderspost::streaming::SnapshotData::Positions(ref items) if items[0].market_value.as_deref() == Some("500")));
 
-    peer.send(&with(json!({ "type": "account.status", "ts": HELLO_TS, "channel": "orders", "state": "teleporting", "reason": "new_reason" })));
-    let Message::AccountStatus(status) = next_message(&mut stream).await else { panic!("status") };
-    assert_eq!(status.state, traderspost::streaming::StreamState::Unrecognized("teleporting".to_owned()));
+    peer.send(&with(json!({ "type": "status", "ts": HELLO_TS, "subscriptions": ["sub_1"], "channel": "orders", "event": null, "occurred_at": HELLO_TS, "data": { "status": { "state": "teleporting", "reason": "new_reason", "since": HELLO_TS } } })));
+    let Message::Status(status) = next_message(&mut stream).await else { panic!("status") };
+    assert_eq!(status.data.status.state, traderspost::streaming::StreamState::Unrecognized("teleporting".to_owned()));
+    assert_eq!(status.context.connection_account_id.as_deref(), Some("acc-1"));
+
+    // For no subscription in particular, so it is for the reader.
+    peer.send(&json!({ "type": "access.changed", "ts": HELLO_TS, "subscriptions": [], "context": null, "channel": null, "event": null, "occurred_at": null, "data": { "access": { "added": [], "removed": [], "grant_version": 2 } } }));
+    let Message::AccessChanged(changed) = next_message(&mut stream).await else { panic!("access change") };
+    assert_eq!((changed.subscriptions.len(), changed.data.access.grant_version), (0, 2));
 
     // A type this version does not know, one it cannot read, and text that is not JSON never stop the stream.
     peer.send(&json!({ "type": "tick.v2", "ts": HELLO_TS, "x": [1, 2] }));
-    let Message::Unrecognized(raw) = next_message(&mut stream).await else { panic!("unknown") };
-    assert_eq!(raw["type"], "tick.v2");
+    let Message::Unrecognized(unknown) = next_message(&mut stream).await else { panic!("unknown") };
+    assert_eq!((unknown.kind.as_deref(), &unknown.raw["x"]), (Some("tick.v2"), &json!([1, 2])));
     peer.send(&json!({ "type": "order", "ts": HELLO_TS }));
-    assert!(matches!(next_message(&mut stream).await, Message::Unrecognized(raw) if raw["type"] == "order"));
+    assert!(matches!(next_message(&mut stream).await, Message::Unrecognized(unknown) if unknown.kind.as_deref() == Some("order")));
     peer.send_text("not json");
-    assert!(matches!(next_message(&mut stream).await, Message::Unrecognized(Value::String(text)) if text == "not json"));
+    assert!(matches!(next_message(&mut stream).await, Message::Unrecognized(unknown) if unknown.raw == "not json"));
 
     peer.send(&json!({ "type": "pong", "id": "p1" }));
     assert!(matches!(next_message(&mut stream).await, Message::Pong(_)));
@@ -694,7 +703,7 @@ async fn a_slow_consumer_loses_nothing_and_the_socket_is_not_read_while_the_queu
 
     for number in 0..10 {
         let mut quote = quote_json();
-        quote["data"]["last"] = json!(number.to_string());
+        quote["data"]["quote"]["last"] = json!(number.to_string());
         peer.send(&quote);
     }
 
@@ -704,7 +713,7 @@ async fn a_slow_consumer_loses_nothing_and_the_socket_is_not_read_while_the_queu
 
     while seen.len() < 10 {
         let Message::Quote(quote) = next_message(&mut stream).await else { continue };
-        seen.push(quote.data.last.unwrap());
+        seen.push(quote.data.quote.last.unwrap());
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
@@ -726,7 +735,7 @@ async fn a_slow_consumer_reads_every_bar_in_order() {
     assert!(matches!(next_message(&mut stream).await, Message::Hello(_)));
     for expected in sent {
         let Message::Bar(bar) = next_message(&mut stream).await else { panic!("bar") };
-        assert_eq!((bar.data.bar.time.as_str(), bar.data.bar.close.as_str(), bar.data.closed), expected);
+        assert_eq!((bar.data.bar.bar.time.as_str(), bar.data.bar.bar.close.as_str(), bar.data.bar.closed), expected);
     }
 }
 

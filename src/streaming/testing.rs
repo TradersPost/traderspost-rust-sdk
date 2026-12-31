@@ -25,14 +25,15 @@
 //!
 //! server.send(&json!({
 //!     "type": "quote", "ts": "2026-01-02T15:04:07Z", "subscriptions": ["sub_1"],
-//!     "source": { "connection_account_id": "acc-1", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca" },
-//!     "data": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": null, "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null }
+//!     "context": { "connection_account_id": "acc-1", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca" },
+//!     "channel": "quotes", "event": null, "occurred_at": null,
+//!     "data": { "quote": { "symbol": "AAPL", "asset_class": "us_equity", "bid": "189.10", "ask": "189.12", "last": "189.11", "mark": null, "quoted_at": null, "status": "realtime", "source": null, "point_value": "1", "min_move": "0.01", "base_min_move": null, "account_conversion": null } }
 //! }));
 //!
 //! let mut last = None;
 //! while let Some(event) = quotes.next().await {
 //!     if let Event::Message(Message::Quote(quote)) = event? {
-//!         last = quote.data.last;
+//!         last = quote.data.quote.last;
 //!         break;
 //!     }
 //! }
